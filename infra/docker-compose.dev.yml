@@ -1,0 +1,64 @@
+# Development/test override for docker-compose.yml.
+#
+# Phase 8 hardening stripped host-port exposure for postgres / redis /
+# qdrant / redpanda / vault / opa / keycloak so they are reachable only
+# via the tryn-internal bridge. That is correct for production (see
+# docs/security.md "Network isolation") but it makes the local unit tests
+# impossible to run from the host — `tests/unit/heal/test_isolate.py`
+# (for example) does `redis.Redis(host="127.0.0.1", port=6379)`.
+#
+# This override adds host port mappings for **dev and local CI only**.
+# Production deploys use the base `docker-compose.yml` directly and get
+# the network-isolated posture.
+#
+# Usage:
+#   docker compose -f infra/docker-compose.yml -f infra/docker-compose.dev.yml up -d
+#   bash scripts/verify-phase1.sh                # already detects via .env
+#   bash scripts/verify-all-phases.sh            # internal services reachable
+#
+# To skip the override:
+#   docker compose -f infra/docker-compose.yml up -d                # prod-like
+#
+# This file is safe to commit — it ONLY adds ports, it does not weaken
+# any other security control. Production deploys should NEVER include
+# this file in their docker-compose invocation.
+
+services:
+  postgres:
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+
+  redis:
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+
+  qdrant:
+    ports:
+      - "${QDRANT_PORT:-6333}:6333"
+      - "${QDRANT_GRPC_PORT:-6334}:6334"
+
+  elasticsearch:
+    ports:
+      - "${ELASTICSEARCH_PORT:-9200}:9200"
+
+  vault:
+    ports:
+      - "${VAULT_PORT:-8200}:8200"
+
+  opa:
+    ports:
+      - "${OPA_PORT:-8181}:8181"
+
+  redpanda:
+    ports:
+      # The 9092 Kafka listener for client connections. Other ports
+      # (admin 9644, RPC 33145, etc.) stay internal.
+      - "${REDPANDA_PORT:-9092}:9092"
+
+  keycloak:
+    ports:
+      - "${KEYCLOAK_PORT:-8080}:8080"
+
+  # Note: gate / heal / grafana / kibana / prometheus / otel-collector /
+  # litellm / nginx already have host ports in the base compose — no
+  # override needed.

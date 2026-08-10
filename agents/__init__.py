@@ -1,0 +1,1 @@
+"""Tryn-Observed agents package — Gate + Heal co-located under /app/agents."""

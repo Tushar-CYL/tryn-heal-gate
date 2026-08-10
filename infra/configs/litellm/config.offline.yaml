@@ -1,0 +1,38 @@
+# LiteLLM routing config — Tryn-Observed (Phase 6 offline mode).
+# Activated via docker-compose.offline.yml. The dev-mode config at
+# config.yaml points the same ``tryn-default`` model name at Groq;
+# this offline variant points it at the local Ollama container.
+#
+# Phase 6 — when this config is selected (via LITELLM_CONFIG_PATH
+# override), the /gate/health and /heal/health endpoints will surface
+# provider="ollama" because LITELLM_PROVIDER=ollama is also wired
+# through docker-compose.offline.yml.
+
+model_list:
+  - model_name: tryn-default
+    litellm_params:
+      model: ollama/llama3.2:3b
+      api_base: http://tryn-ollama:11434
+      api_key: "ollama"
+
+  - model_name: tryn-fast
+    litellm_params:
+      model: ollama/llama3.2:3b
+      api_base: http://tryn-ollama:11434
+      api_key: "ollama"
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  telemetry: false
+
+litellm_settings:
+  drop_params: true
+  set_verbose: false
+  request_timeout: 120
+
+router_settings:
+  # Phase 6 — the offline model is much slower than Groq; allow
+  # 3 retries before giving up so transient Ollama hiccups don't
+  # surface as decision errors.
+  num_retries: 3
+  timeout: 120

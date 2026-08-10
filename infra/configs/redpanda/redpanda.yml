@@ -1,0 +1,28 @@
+# Redpanda config — Tryn-Observed
+# Single-node dev cluster. Production uses 3+ nodes with rack awareness.
+
+redpanda:
+  data_directory: /var/lib/redpanda/data
+  empty_seed_starts_cluster: true
+  seed_servers: []
+  rpc_server:
+    address: 0.0.0.0:33145
+  kafka_api:
+    - address: 0.0.0.0:9092
+      name: internal
+      authentication_method: none
+  kafka_api_tls:
+    - name: internal
+      enabled: false
+  admin:
+    - address: 0.0.0.0:9644
+  developer_mode: true
+  # Lower memory footprint for 8 GB dev boxes
+  memory: 1073741824
+  reserve_memory: 0
+  overprovisioned: true
+
+rpk:
+  coredump_dir: /var/lib/redpanda/coredump
+  enable_memory_locking: false
+  overprovisioned: true

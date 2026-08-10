@@ -1,0 +1,45 @@
+# Tryn-Observed — Scheduler service.
+#
+# Phase 8 / R4 — runs two recurring jobs inside the tryn-internal
+# Docker network:
+#   1. Weekly Vault AppRole secret-id rotation (Sunday 02:30 UTC).
+#   2. Nightly audit-log HMAC digest computation (01:00 UTC, after the
+#      00:00 backup window).
+#
+# Both jobs call into scripts/ that already ship in the repo. The
+# scheduler container is a thin alpine + supercronic image with the
+# crontab mounted read-only.
+
+services:
+  tryn-scheduler:
+    image: alpine:3.19
+    container_name: tryn-scheduler
+    restart: unless-stopped
+    networks:
+      - tryn-internal
+    environment:
+      VAULT_ADDR: http://tryn-vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN:-tryn-dev-root-token}
+      VAULT_CONTAINER: tryn-vault
+      POSTGRES_HOST: tryn-postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: tryn
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tryn}
+      POSTGRES_DB: tryn
+      AUDIT_HMAC_KEY_PATH: secret/tryn/audit/hmac_key
+    volumes:
+      - ../scripts:/scripts:ro
+      - ./scheduler/crontab.txt:/etc/crontabs/root:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        apk add --no-cache bash curl docker-cli python3 py3-requests >/dev/null
+        # supercronic binary — single statically-linked Go binary.
+        if [ ! -x /usr/local/bin/supercronic ]; then
+          curl -fsSL -o /usr/local/bin/supercronic \
+            https://github.com/aptible/supercronic/releases/download/v0.2.33/supercronic-linux-amd64
+          chmod +x /usr/local/bin/supercronic
+        fi
+        echo "[tryn-scheduler] starting supercronic"
+        exec supercronic /etc/crontabs/root

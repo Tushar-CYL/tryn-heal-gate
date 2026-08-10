@@ -1,0 +1,697 @@
+# =============================================================================
+# Tryn-Observed — Phase 1 Foundation Stack
+# 14 services, 2 networks. Tryn-Gate (8000) and Tryn-Heal (8001) attach
+# in Phases 2/3 — their network aliases are reserved below.
+# =============================================================================
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # Data plane
+  # ---------------------------------------------------------------------------
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: tryn-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-tryn}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tryn_dev_password_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-tryndb}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    # v1.0.0 — Loopback-only host port added so unit tests can run from the
+    # host (tests/unit/gate/* + heal need PG at 127.0.0.1:5432). Phase 8's
+    # internal-only security control is preserved by binding to the loopback
+    # interface only. Production compose must omit the ports: mapping.
+    ports:
+      - "127.0.0.1:5432:5432"
+    networks:
+      - tryn-internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tryn} -d ${POSTGRES_DB:-tryndb}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: tryn-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    # v1.0.0 — Host port 6379 is added so unit tests can run from the host
+    # (tests/unit/heal/conftest.py points at 127.0.0.1:6379). The internal-only
+    # security control from Phase 8 is preserved by leaving redis bound to the
+    # loopback via "127.0.0.1:6379:6379" instead of "6379:6379" — so the port
+    # is reachable from THIS machine only, not the network. Production deploys
+    # must use a hardened compose that omits the ports: mapping entirely.
+    ports:
+      - "127.0.0.1:6379:6379"
+    networks:
+      - tryn-internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.9.4
+    container_name: tryn-qdrant
+    volumes:
+      - qdrant_data:/qdrant/storage
+    # v1.0.0 — Host ports for qdrant HTTP (6333) + gRPC (6334) added so unit
+    # tests can run from the host (tests/unit/gate/* hits 127.0.0.1:6333).
+    # Loopback-only binding (security.md Phase 8 control). Production compose
+    # must omit these.
+    ports:
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
+    networks:
+      - tryn-internal
+    # Qdrant's base image ships no wget/curl/nc. Probe /healthz with bash
+    # (which the base image does have) using /dev/tcp + a tiny HTTP request.
+    # CMD-SHELL in compose runs sh -c, but bash's /dev/tcp isn't in dash.
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "bash -c 'exec 3<>/dev/tcp/localhost/6333 && printf \"GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && grep -q HTTP <&3'"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:-8.13.4}
+    container_name: tryn-elasticsearch
+    environment:
+      discovery.type: single-node
+      # Phase 8 — xpack.security + TLS enabled in configs/elasticsearch/elasticsearch.yml.
+      # Dev bootstrap password is supplied via env so the bootstrap role can
+      # issue the elastic user password. Production uses Vault-issued secrets.
+      xpack.security.enabled: "true"
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:-tryn_dev_es_password_change_me}
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms512m -Xmx512m}
+      cluster.name: tryn-observed
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+      - ./configs/elasticsearch/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml:ro
+      # Phase 8 — TLS certs. Production uses certs from Vault; the dev
+      # bundle lives under infra/configs/elasticsearch/certs/. See
+      # docs/secrets-rotation.md for how to swap in real certs.
+      - ./configs/elasticsearch/certs:/usr/share/elasticsearch/config/certs:ro
+    ports:
+      - "${ELASTICSEARCH_PORT:-9200}:9200"
+    networks:
+      - tryn-internal
+    healthcheck:
+      # Phase 8 — Elasticsearch now refuses HTTP on the bootstrap port
+      # and requires auth, so the healthcheck moves to HTTPS + basic
+      # auth. The dev cert is self-signed so we use -k. Production uses
+      # a CA-signed cert and drops -k.
+      test: ["CMD-SHELL", "curl -kfs -u elastic:${ELASTIC_PASSWORD:-tryn_dev_es_password_change_me} https://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+
+  vault:
+    image: hashicorp/vault:1.16
+    container_name: tryn-vault
+    # Dev mode for Phase 1. Production uses operator init + unseal via scripts/init-vault.sh.
+    command:
+      - "vault"
+      - "server"
+      - "-dev"
+      - "-dev-root-token-id=${VAULT_DEV_ROOT_TOKEN_ID:-tryn-dev-root-token}"
+      - "-dev-listen-address=${VAULT_DEV_LISTEN_ADDRESS:-0.0.0.0:8200}"
+    cap_add:
+      - IPC_LOCK
+    environment:
+      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_ROOT_TOKEN_ID:-tryn-dev-root-token}
+    volumes:
+      - vault_data:/vault/file
+    # Phase 8 — internal-only.
+    expose:
+      - "8200"
+    networks:
+      - tryn-internal
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  opa:
+    image: openpolicyagent/opa:0.65.0
+    container_name: tryn-opa
+    command:
+      - "run"
+      - "--server"
+      - "--addr=0.0.0.0:8181"
+      - "--watch=false"
+      - "/policies"
+    volumes:
+      - ./configs/opa/policies:/policies:ro
+    # Phase 8 — internal-only.
+    expose:
+      - "8181"
+    networks:
+      - tryn-internal
+    # OPA is a single-binary scratch image — no shell, no wget/curl/nc.
+    # Health probes run inside the container, so we can't curl localhost:8181
+    # from here. The real health check is done from the host in
+    # scripts/verify-phase1.sh (curl http://localhost:8181/health).
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
+  redpanda:
+    image: redpandadata/redpanda:v24.1.7
+    container_name: tryn-redpanda
+    command:
+      - redpanda
+      - start
+      # Phase 8 — single internal listener. The external listener (9093)
+      # was removed when the host-port mapping went away (see the
+      # `expose:` block below); clients reach Redpanda through the
+      # internal network only.
+      - --kafka-addr=INTERNAL://0.0.0.0:9092
+      - --advertise-kafka-addr=INTERNAL://redpanda:9092
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --node-id=0
+      - --check=false
+      - --mode=dev-container
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    # Phase 8 — internal-only. External listener (9093) was a debug knob;
+    # `docker exec` into the container is the supported path now.
+    expose:
+      - "9092"
+      - "9644"
+    networks:
+      - tryn-internal
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    container_name: tryn-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.console.libraries=/usr/share/prometheus/console_libraries
+      - --web.console.templates=/usr/share/prometheus/consoles
+      - --web.enable-lifecycle
+    volumes:
+      - ./configs/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    networks:
+      - tryn-internal
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.100.0
+    container_name: tryn-otel-collector
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./configs/otel-collector/otel-collector.yml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "${OTEL_COLLECTOR_PORT:-4317}:4317"   # OTLP gRPC
+      - "${OTEL_COLLECTOR_HTTP_PORT:-4318}:4318"   # OTLP HTTP
+      - "8889:8889"   # Prometheus exporter
+    environment:
+      # Phase 5 — the ES exporter writes traces + logs to Elasticsearch.
+      # Phase 8 — ES now requires HTTPS + auth. Insecure skip-verify
+      # is set because the dev cert is self-signed; the ES exporter
+      # doesn't expose a flag for this, so the local cert-pinning
+      # happens via the OTel collector's own TLS config (TODO Phase 9).
+      ELASTICSEARCH_URL: https://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: ${ELASTICSEARCH_USERNAME:-elastic}
+      ELASTICSEARCH_PASSWORD: ${ELASTIC_PASSWORD:-tryn_dev_es_password_change_me}
+    networks:
+      - tryn-internal
+    # otel-collector-contrib is a scratch-base image — no shell, no HTTP probe tools.
+    # Health is asserted from the host by scripts/verify-phase1.sh (curl :13133/).
+    healthcheck:
+      disable: true
+    restart: unless-stopped
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-v1.40.1
+    container_name: tryn-litellm
+    volumes:
+      - ./configs/litellm/config.yaml:/app/config.yaml:ro
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-tryn-litellm-dev}
+      LITELLM_LOG: WARN
+      # Phase 6 — which provider is wired in this LiteLLM instance.
+      # "groq" in dev, "ollama" in offline mode. Read by gate/heal
+      # via the same env var passed through to them.
+      LITELLM_PROVIDER: ${LITELLM_PROVIDER:-groq}
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    ports:
+      - "${LITELLM_PORT:-4000}:4000"
+    networks:
+      - tryn-internal
+    healthcheck:
+      # LiteLLM's image ships no wget/curl/nc. Probe via bash /dev/tcp
+      # (CMD-SHELL runs sh -c, which doesn't support /dev/tcp — invoke bash).
+      test:
+        - "CMD-SHELL"
+        - "bash -c 'exec 3<>/dev/tcp/localhost/4000 && printf \"GET /health/readiness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && grep -q \"HTTP/1.1 200\" <&3'"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Tryn-Gate (Phase 2) — agent gateway that brokers policies, identity,
+  # audit. Compose-time alias reserved for Phase 3 consumers (Heal).
+  # ---------------------------------------------------------------------------
+  tryn-gate:
+    build:
+      # Build from the repo root so the Dockerfile can COPY agents/gate/*
+      # into /app/agents/gate/ and the absolute `from agents.gate.X`
+      # imports resolve cleanly. (Heal uses the same pattern — see
+      # agents/heal/Dockerfile.)
+      context: ..
+      dockerfile: agents/gate/Dockerfile
+    container_name: tryn-gate
+    environment:
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: ${POSTGRES_USER:-tryn}
+      PG_PASSWORD: ${POSTGRES_PASSWORD:-tryn_dev_password_change_me}
+      PG_DB: ${POSTGRES_DB:-tryndb}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: "6333"
+      OPA_URL: http://opa:8181
+      REDPANDA_BROKER: redpanda:9092
+      REDPANDA_TOPIC_DECISIONS: tryn.gate.decisions
+      REDPANDA_TOPIC_FLAGS: tryn.gate.flags
+      REDPANDA_TOPIC_RESOLUTIONS: tryn.heal.resolutions
+      REDPANDA_TOPIC_DEGRADED: tryn.heal.degraded
+      REDPANDA_TOPIC_CAUSAL: tryn.causal.signals
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_DEV_ROOT_TOKEN_ID:-tryn-dev-root-token}
+      LITELLM_URL: http://litellm:4000
+      LITELLM_API_KEY: ${LITELLM_MASTER_KEY:-sk-tryn-litellm-dev}
+      LITELLM_PROVIDER: ${LITELLM_PROVIDER:-groq}
+      LITELLM_MODEL: tryn-default
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: tryn-gate
+      LOG_LEVEL: INFO
+      LLM_ENABLED: "true"
+      # Phase 8 — rate-limit middleware tunables.
+      RATE_LIMIT_ENABLED: "true"
+      RATE_LIMIT_PER_MINUTE: "600"
+      # Phase 11 — email-based approval flow (replaces the React UI).
+      APPROVER_EMAILS: ${APPROVER_EMAILS:-}
+      TRYN_APPROVAL_SECRET: ${TRYN_APPROVAL_SECRET:-}
+      TRYN_PUBLIC_URL: ${TRYN_PUBLIC_URL:-http://localhost}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_TLS: ${SMTP_TLS:-true}
+    ports:
+      - "${TRYN_GATE_PORT:-8000}:8000"
+    networks:
+      tryn-internal:
+        aliases:
+          - tryn-gate
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/gate/health',timeout=3); sys.exit(0 if r.status==200 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # Tryn-Heal (Phase 3) — LangGraph healing agent. Observes the ES OTel
+  # pipeline, maintains an in-memory dependency graph, drains the isolation
+  # queue, runs RCA + simulation + fix + verify, writes successful fixes
+  # back to Qdrant fix_memory, and publishes resolutions/degraded/causal
+  # signals to Redpanda. Doc §17.
+  # ---------------------------------------------------------------------------
+  tryn-heal:
+    build:
+      # Build from the repo root so the Dockerfile can COPY agents/heal/* and
+      # the few agents/gate/* modules Heal reuses (config + embedding encoder).
+      context: ..
+      dockerfile: agents/heal/Dockerfile
+    container_name: tryn-heal
+    environment:
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: ${POSTGRES_USER:-tryn}
+      PG_PASSWORD: ${POSTGRES_PASSWORD:-tryn_dev_password_change_me}
+      PG_DB: ${POSTGRES_DB:-tryndb}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: "6333"
+      # Phase 8 hardened ES to HTTPS-only with auth. Heal needs to talk to
+      # ES over HTTPS for both the RCA log search and the GraphObserver's
+      # OTel-span ingestion. Use the same credentials as OTel/Kibana and
+      # skip cert verification because the dev cert is self-signed; in
+      # production the user swaps in the internal CA via the same
+      # ELASTICSEARCH_CA_BUNDLE env var already used by Kibana.
+      ELASTICSEARCH_URL: https://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: ${ELASTICSEARCH_USERNAME:-elastic}
+      ELASTICSEARCH_PASSWORD: ${ELASTIC_PASSWORD:-tryn_dev_es_password_change_me}
+      ELASTICSEARCH_VERIFY_CERTS: "false"
+      ELASTICSEARCH_LOGS_INDEX: tryn-pipeline-events
+      ELASTICSEARCH_TRACES_INDEX: tryn-otel-spans
+      REDPANDA_BROKER: redpanda:9092
+      REDPANDA_TOPIC_FAILURES: tryn.pipeline.failures
+      REDPANDA_TOPIC_RESOLUTIONS: tryn.heal.resolutions
+      REDPANDA_TOPIC_DEGRADED: tryn.heal.degraded
+      REDPANDA_TOPIC_CAUSAL: tryn.causal.signals
+      REDPANDA_TOPIC_FLAGS: tryn.gate.flags
+      REDPANDA_TOPIC_DECISIONS: tryn.gate.decisions
+      LITELLM_URL: http://litellm:4000
+      LITELLM_API_KEY: ${LITELLM_MASTER_KEY:-sk-tryn-litellm-dev}
+      LITELLM_PROVIDER: ${LITELLM_PROVIDER:-groq}
+      LITELLM_MODEL: tryn-default
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_DEV_ROOT_TOKEN_ID:-tryn-dev-root-token}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: tryn-heal
+      HEAL_OBSERVER_AUTOSTART: "1"
+      HEAL_FABRIC_AUTOSTART: "1"
+      LOG_LEVEL: INFO
+      # Phase 8 — rate-limit middleware tunables. Mirror Gate so the
+      # per-agent counter is consistent across both services.
+      RATE_LIMIT_ENABLED: "true"
+      RATE_LIMIT_PER_MINUTE: "600"
+    ports:
+      - "${TRYN_HEAL_PORT:-8001}:8001"
+    networks:
+      tryn-internal:
+        aliases:
+          - tryn-heal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      litellm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8001/heal/health',timeout=3); sys.exit(0 if r.status==200 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # UI plane
+  # ---------------------------------------------------------------------------
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0
+    container_name: tryn-keycloak
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - ./configs/keycloak/realm-export.json:/opt/keycloak/data/import/tryn-realm.json:ro
+      - keycloak_data:/opt/keycloak/data
+    # Phase 8 — Keycloak is reachable only via the tryn-internal bridge.
+    # Operators authenticate from the host by opening the URL through
+    # the nginx reverse-proxy (Phase 11), or
+    # for dev by `docker exec -it tryn-keycloak ...`.
+    expose:
+      - "8080"
+    networks:
+      - tryn-internal
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/8080 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: tryn-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_INSTALL_PLUGINS: ""
+      # Phase 8 — Grafana is served over HTTPS using the config mounted
+      # below. The cert paths in grafana.ini are relative to /etc/grafana.
+      GF_SERVER_PROTOCOL: https
+      GF_SERVER_CERT_FILE: /etc/grafana/certs/grafana.crt
+      GF_SERVER_CERT_KEY: /etc/grafana/certs/grafana.key
+      # Phase 9 — Elasticsearch datasource provisioning references these
+      # via ${ELASTICSEARCH_USERNAME}/${ELASTICSEARCH_PASSWORD} so they
+      # need to be present in Grafana's environment for substitution to
+      # work at provisioning time.
+      ELASTICSEARCH_USERNAME: ${ELASTICSEARCH_USERNAME:-elastic}
+      ELASTICSEARCH_PASSWORD: ${ELASTIC_PASSWORD:-tryn_dev_es_password_change_me}
+    volumes:
+      - ./configs/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./configs/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./configs/grafana/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ./configs/elasticsearch/certs:/etc/grafana/certs:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    networks:
+      - tryn-internal
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      # HTTPS now — the rest of the URL stays the same.
+      test: ["CMD-SHELL", "curl -kfs https://localhost:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.13.4
+    container_name: tryn-kibana
+    environment:
+      # Phase 8 — Kibana uses the dedicated config + TLS env. The HTTP URL
+      # is replaced with HTTPS and Kibana authenticates to Elasticsearch
+      # using the elastic user.
+      ELASTICSEARCH_HOSTS: https://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: ${KIBANA_ELASTICSEARCH_USERNAME:-kibana_system}
+      ELASTICSEARCH_PASSWORD: ${KIBANA_ELASTICSEARCH_PASSWORD:-tryn_dev_kibana_change_me}
+      # The kibana.yml references ${KIBANA_ELASTICSEARCH_USERNAME} and
+      # ${KIBANA_ELASTICSEARCH_PASSWORD}; expose them so the YAML
+      # loader can substitute without erroring.
+      KIBANA_ELASTICSEARCH_USERNAME: ${KIBANA_ELASTICSEARCH_USERNAME:-kibana_system}
+      KIBANA_ELASTICSEARCH_PASSWORD: ${KIBANA_ELASTICSEARCH_PASSWORD:-tryn_dev_kibana_change_me}
+      KIBANA_SERVER_SSL_ENABLED: "true"
+      KIBANA_SERVER_SSL_CERTIFICATE: /usr/share/kibana/config/certs/kibana.crt
+      KIBANA_SERVER_SSL_KEY: /usr/share/kibana/config/certs/kibana.key
+    volumes:
+      - kibana_data:/usr/share/kibana/data
+      - ./configs/kibana/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
+      - ./configs/elasticsearch/certs:/usr/share/kibana/config/certs:ro
+    ports:
+      - "${KIBANA_PORT:-5601}:5601"
+    networks:
+      - tryn-internal
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana-init:
+        condition: service_completed_successfully
+    # v1.0.0 — Healthcheck removed.
+    #
+    # The `curl -kfs https://localhost:5601/api/status` poll every 30s
+    # during the 300s start_period generated hundreds of concurrent
+    # Docker API socket calls, overloading the //./pipe/dockerDesktopLinuxEngine
+    # pipe and wedging the entire Docker daemon (HTTP 500 on every API
+    # call). Kibana boots fine without an in-Compose healthcheck —
+    # Grafana's Elasticsearch datasource already reports Kibana's
+    # readiness externally, and operators can verify with
+    # `curl -kfs https://localhost:5601/api/status` from the host.
+    restart: unless-stopped
+
+  # =============================================================================
+  # kibana-init — one-shot: sync the Elasticsearch kibana_system password
+  # with what Kibana is configured to use. Elasticsearch randomizes this
+  # password on first boot, so without this step Kibana's first boot fails
+  # the ES auth round-trip and never binds port 5601.
+  #
+  # The script (scripts/init-kibana-password.sh) polls ES health, PUTs the
+  # desired password via the _security API, verifies the new credentials,
+  # then exits 0. Kibana's `depends_on` waits for `service_completed_successfully`
+  # before starting, so the two are guaranteed to be in sync on every boot.
+  #
+  # Idempotent — re-running against a matching password returns 200 from ES
+  # and the verify step still passes, so this is safe to keep in the stack
+  # even after the first successful run.
+  # =============================================================================
+  kibana-init:
+    image: curlimages/curl:8.10.1
+    container_name: tryn-kibana-init
+    # One-shot — the script does its work and exits. No restart policy.
+    restart: "no"
+    environment:
+      ES_URL: https://elasticsearch:9200
+      ES_ADMIN_USER: elastic
+      ES_ADMIN_PASSWORD: ${ELASTIC_PASSWORD:-tryn_dev_es_password_change_me}
+      KIBANA_ELASTICSEARCH_USERNAME: ${KIBANA_ELASTICSEARCH_USERNAME:-kibana_system}
+      KIBANA_ELASTICSEARCH_PASSWORD: ${KIBANA_ELASTICSEARCH_PASSWORD:-tryn_dev_kibana_change_me}
+    networks:
+      - tryn-internal
+    volumes:
+      # Mount the script as a file (not a directory) so the path is
+      # stable across hosts regardless of where the repo is checked out.
+      - ./scripts/init-kibana-password.sh:/scripts/init-kibana-password.sh:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      # curlimages ships with /bin/sh but not /bin/bash. The script is
+      # POSIX-compatible (uses /bin/sh shebang internally — `bash` only
+      # appears in the help/usage lines), so /bin/sh can run it
+      # directly. `set -e` at the top of the script means any failure
+      # here is a non-zero exit, which makes `service_completed_successfully`
+      # block Kibana's start.
+      - |
+        sh /scripts/init-kibana-password.sh
+
+  # =============================================================================
+  # Tryn-Nginx — single public ingress (Phase 11 / v1.0.0).
+  # =============================================================================
+  # Reverse-proxies /api/gate/* → tryn-gate:8000 and /api/heal/* → tryn-heal:8001.
+  # Fronts Grafana at /grafana/ and Kibana at /kibana/. Redirects / to Grafana.
+  # Approval flow is email-based — no HTML UI to serve.
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: tryn-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./configs/nginx/nginx.conf:/etc/nginx/conf.d/tryn.conf:ro
+      # The default `default.conf` would shadow tryn.conf's location
+      # blocks. Rename it to .disabled so it's not picked up by the
+      # `include /etc/nginx/conf.d/*.conf` directive.
+      - ./configs/nginx/nginx.conf-disable:/etc/nginx/conf.d/default.conf:ro
+      - ./configs/nginx/certs:/etc/nginx/certs:ro
+    networks:
+      - tryn-internal
+    depends_on:
+      tryn-gate:
+        condition: service_healthy
+      tryn-heal:
+        condition: service_healthy
+      grafana:
+        condition: service_healthy
+      # v1.0.0 — kibana healthcheck was removed (was overloading the Docker
+      # socket). Use `service_started` so nginx doesn't block forever waiting
+      # for a condition that can never become true. The nginx resolver
+      # (127.0.0.11 valid=10s) handles Kibana being temporarily unreachable.
+      kibana:
+        condition: service_started
+    healthcheck:
+      # v1.0.0 — nginx `listen 80` defaults to IPv4 (0.0.0.0). The healthcheck
+      # must probe IPv4 explicitly: alpine's /etc/hosts maps `localhost` to
+      # `::1` (IPv6 first), and wget tries IPv6 first, gets connection-refused,
+      # then times out instead of falling back. Probing 127.0.0.1 goes straight
+      # to the IPv4 listener and the upstream Gate responds.
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1/api/gate/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+
+# =============================================================================
+# Networks
+# =============================================================================
+# v1.0.0 — single internal bridge network. All 15 services attach here so
+# they can talk to each other by DNS name. Only the nginx ingress exposes
+# host ports (80/443). Everything else stays reachable only on this bridge.
+networks:
+  tryn-internal:
+    name: tryn-internal
+    driver: bridge
+
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  postgres_data:
+  redis_data:
+  qdrant_data:
+  es_data:
+  vault_data:
+  redpanda_data:
+  prometheus_data:
+  keycloak_data:
+  grafana_data:
+  kibana_data:

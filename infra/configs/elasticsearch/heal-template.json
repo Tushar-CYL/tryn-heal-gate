@@ -1,0 +1,24 @@
+{
+  "index_patterns": ["tryn-heal-*"],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "properties": {
+        "healing_id":        { "type": "keyword" },
+        "component_id":      { "type": "keyword" },
+        "pipeline_id":       { "type": "keyword" },
+        "failure_category":  { "type": "keyword" },
+        "rca_summary":       { "type": "text" },
+        "simulation_pass":   { "type": "boolean" },
+        "success":           { "type": "boolean" },
+        "duration_ms":       { "type": "integer" },
+        "otel_trace_id":     { "type": "keyword" },
+        "created_at":        { "type": "date" }
+      }
+    }
+  }
+}

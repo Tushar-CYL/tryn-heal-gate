@@ -1,0 +1,68 @@
+{
+  "realm": "tryn",
+  "enabled": true,
+  "displayName": "Tryn-Observed",
+  "accessTokenLifespan": 1800,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpPolicyInitialCounter": 0,
+  "otpPolicyLookAheadWindow": 1,
+  "roles": {
+    "realm": [
+      { "name": "tryn-admin",    "description": "Full access to all screens and actions" },
+      { "name": "tryn-security", "description": "Approval queue, audit log, agent registry (read)" },
+      { "name": "tryn-ops",      "description": "Pipeline graph, heal history, Grafana dashboards" },
+      { "name": "tryn-viewer",   "description": "Read-only all screens, no approval actions" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "tryn-gate",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false
+    },
+    {
+      "clientId": "tryn-heal",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false
+    },
+    {
+      "clientId": "tryn-cli",
+      "enabled": true,
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    }
+  ],
+  "users": [
+    {
+      "username": "admin@tryn.local",
+      "enabled": true,
+      "email": "admin@tryn.local",
+      "emailVerified": true,
+      "firstName": "Admin",
+      "lastName": "User",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "admin",
+          "temporary": true
+        }
+      ],
+      "realmRoles": ["tryn-admin"],
+      "requiredActions": ["CONFIGURE_TOTP", "UPDATE_PASSWORD"]
+    }
+  ]
+}

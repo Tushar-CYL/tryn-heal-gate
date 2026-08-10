@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tryn-observed"
+version = "1.0.0"
+description = "Open-source platform with two autonomous AI agents — Tryn-Gate (AI agent trust & access firewall) and Tryn-Heal (pipeline self-healing) — connected by a shared causal fabric."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "Tryn-Observed Maintainers" }
+]
+requires-python = ">=3.12"
+keywords = ["security", "ai-agents", "self-healing", "langgraph", "policy"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: System Administrators",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+]
+# The CLI pulls in the same libraries the agents already use, plus Typer +
+# Rich + Questionary for the operator UX. Installing this package does NOT
+# install the agent runtimes — those live inside their own Docker images.
+# `pip install -e .` here just gives you the `tryn` command on the host.
+dependencies = [
+    "typer>=0.12,<0.16",
+    "rich>=13.7,<14",
+    "questionary>=2.0,<3",
+    "httpx>=0.27,<0.29",
+    "pyyaml>=6.0,<7",
+]
+
+[project.scripts]
+tryn = "cli.tryn:app"
+
+[project.urls]
+Homepage = "https://github.com/tryn-observed/tryn-observed"
+Issues = "https://github.com/tryn-observed/tryn-observed/issues"
+Documentation = "https://github.com/tryn-observed/tryn-observed/tree/main/docs"
+
+[tool.setuptools]
+# The package layout matches the spec §14. We only ship the cli/ here;
+# agents/, ui/, infra/, scripts/, helm/ live in the repo for reference but
+# the runnable artefacts ship as Docker images.
+packages = ["cli", "cli.commands", "cli.utils"]
+
+[tool.setuptools.package-data]
+cli = ["py.typed"]
+
+# Allow `pip install -e .` from the repo root to work even on systems where
+# the user is on Windows with the bash tool wrapping commands. This block
+# has no functional effect; it just keeps setuptools from complaining about
+# the multi-agent tree.
+[tool.setuptools.exclude-package-data]
+"*" = ["agents/**", "ui/**", "infra/**", "helm/**", "tests/**"]
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

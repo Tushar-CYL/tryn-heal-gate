@@ -1,0 +1,27 @@
+{
+  "index_patterns": ["tryn-gate-*"],
+  "priority": 100,
+  "template": {
+    "settings": {
+      "number_of_shards": 1,
+      "number_of_replicas": 0
+    },
+    "mappings": {
+      "properties": {
+        "request_id":     { "type": "keyword" },
+        "agent_id":       { "type": "keyword" },
+        "resource":       { "type": "keyword" },
+        "action":         { "type": "keyword" },
+        "decision":       { "type": "keyword" },
+        "risk_score":     { "type": "float" },
+        "semantic_flag":  { "type": "boolean" },
+        "drift_flag":     { "type": "boolean" },
+        "collusion_flag": { "type": "boolean" },
+        "opa_result":     { "type": "keyword" },
+        "approver_email": { "type": "keyword" },
+        "otel_trace_id":  { "type": "keyword" },
+        "created_at":     { "type": "date" }
+      }
+    }
+  }
+}

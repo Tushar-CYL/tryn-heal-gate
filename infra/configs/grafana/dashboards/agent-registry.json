@@ -1,0 +1,88 @@
+{
+  "description": "Complete view of all registered agents, their behavioral state, and trust scores",
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "panels": [
+    {
+      "datasource": { "type": "elasticsearch", "uid": "tryn-es" },
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "name" }, "properties": [{ "id": "displayName", "value": "Agent Name" }, { "id": "custom.width", "value": 180 }] },
+          { "matcher": { "id": "byName", "options": "owner_email" }, "properties": [{ "id": "displayName", "value": "Owner" }] },
+          { "matcher": { "id": "byName", "options": "status" }, "properties": [{ "id": "displayName", "value": "Status" }, { "id": "custom.displayMode", "value": "color-background" }, { "id": "mappings", "value": [{ "type": "value", "options": { "active": { "color": "green", "text": "active" }, "suspended": { "color": "red", "text": "suspended" }, "under_review": { "color": "orange", "text": "under review" } } }] }] },
+          { "matcher": { "id": "byName", "options": "trust_score" }, "properties": [{ "id": "displayName", "value": "Trust" }, { "id": "custom.displayMode", "value": "gradient-gauge" }, { "id": "min", "value": 0 }, { "id": "max", "value": 1 }, { "id": "thresholds", "value": { "steps": [{ "color": "red", "value": null }, { "color": "orange", "value": 0.4 }, { "color": "green", "value": 0.7 }] } }] },
+          { "matcher": { "id": "byName", "options": "last_seen" }, "properties": [{ "id": "displayName", "value": "Last seen" }, { "id": "unit", "value": "dateTimeFromNow" }] }
+        ]
+      },
+      "gridPos": { "h": 12, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "options": {
+        "footer": { "show": false },
+        "showHeader": true,
+        "sortBy": [{ "desc": false, "displayName": "Agent Name" }]
+      },
+      "targets": [
+        {
+          "alias": "",
+          "bucketAggs": [],
+          "datasource": { "type": "elasticsearch", "uid": "tryn-es" },
+          "metrics": [{ "id": "1", "type": "raw_document" }],
+          "query": "*",
+          "refId": "A",
+          "timeField": "updated_at"
+        }
+      ],
+      "title": "All Agents",
+      "type": "table",
+      "transformations": [
+        { "id": "extractFields", "options": { "source": "_source" } },
+        { "id": "organize", "options": { "excludeByName": { "_id": true, "_index": true, "_type": true, "purpose_vec_id": true, "baseline_vec_id": true, "mtls_cert_id": true }, "renameByName": {} } }
+      ]
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.5 }, { "color": "red", "value": 0.8 }] }, "unit": "short", "min": 0, "max": 1 }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "id": 2,
+      "options": { "displayMode": "lcd", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+          "expr": "tryn_gate_drift_score",
+          "legendFormat": "{{agent_name}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Drift score — all agents",
+      "type": "bargauge"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": { "defaults": { "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 1 }, "unit": "short", "min": 0, "max": 1 } },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "id": 3,
+      "options": { "legend": { "displayMode": "list" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+          "expr": "tryn_gate_drift_score",
+          "legendFormat": "{{agent_name}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Drift trend — all agents (7 days)",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 38,
+  "tags": ["tryn", "agents"],
+  "time": { "from": "now-7d", "to": "now" },
+  "title": "Agent Registry",
+  "uid": "tryn-agent-registry",
+  "version": 1
+}

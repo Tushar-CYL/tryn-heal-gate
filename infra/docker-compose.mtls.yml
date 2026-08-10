@@ -1,0 +1,34 @@
+# Tryn-Observed — mTLS overlay (Phase 11 / v1.0.0).
+#
+# Switches the `nginx` service to use nginx.mtls.conf (TLS termination +
+# client cert verification) instead of the plain nginx.conf, mounts the
+# certs dir produced by `scripts/generate-certs.sh --self-signed`, and
+# flips TRYN_REQUIRE_MTLS=true on tryn-gate so the MTLSMiddleware actually
+# rejects requests without a valid client cert.
+#
+# Usage:
+#   bash scripts/generate-certs.sh --self-signed tryn.local
+#   docker compose -f infra/docker-compose.yml -f infra/docker-compose.mtls.yml up -d nginx tryn-gate
+#
+# Then verify (from repo root):
+#   curl -ks -o /dev/null -w '%{http_code}\n' -X POST https://localhost:443/api/gate/request \
+#     -H 'Content-Type: application/json' -d '{"resource":"test","action":"read","request_text":"x"}'
+#     # expect 403
+#   curl -ks --cert infra/configs/nginx/certs/agent.crt \
+#            --key infra/configs/nginx/certs/agent.key \
+#            -X POST https://localhost:443/api/gate/request \
+#     -H 'Content-Type: application/json' -d '{"resource":"test","action":"read","request_text":"x"}'
+#     # expect approve|block JSON
+
+services:
+  nginx:
+    volumes:
+      - ./configs/nginx/nginx.mtls.conf:/etc/nginx/conf.d/tryn.conf:ro
+      - ./configs/nginx/certs:/etc/nginx/certs:ro
+    ports:
+      - "443:443"
+      - "80:80"
+
+  tryn-gate:
+    environment:
+      TRYN_REQUIRE_MTLS: "true"

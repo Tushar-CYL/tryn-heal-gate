@@ -1,0 +1,251 @@
+apiVersion: 1
+
+# Tryn-Observed unified alerting rules — provisioned via Grafana's
+# `provisioning/alerting` directory. Each rule is a two-stage query:
+#   A = Prometheus query (the raw signal)
+#   B = reduce expression (collapse to a single numeric value)
+#   C = threshold (the alert condition against B)
+#
+# Without the B reduce stage, refId C has nothing to threshold against
+# and Grafana logs "no variable specified to reference for refId C".
+
+groups:
+  - orgId: 1
+    name: tryn-gate-alerts
+    folder: Tryn-Observed
+    interval: 1m
+    rules:
+      - uid: tryn-alert-pending-escalations
+        title: Pending Gate escalations waiting for human
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: tryn-prom
+            model:
+              expr: tryn_gate_pending_escalations
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [1], type: gt }
+                  operator: { type: and }
+                  query: { params: [B] }
+              refId: C
+        noDataState: OK
+        execErrState: Alerting
+        for: 0s
+        annotations:
+          summary: "{{ $values.B }} Gate escalation(s) waiting for human approval"
+          description: "Open the Tryn-Observed Grafana dashboard, or check your email (APPROVER_EMAILS) for signed approval links."
+        labels:
+          severity: high
+          team: security
+
+      - uid: tryn-alert-collusion
+        title: Cross-agent collusion detected
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: tryn-prom
+            model:
+              expr: sum(increase(tryn_gate_collusion_events_total[5m]))
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [0], type: gt }
+                  operator: { type: and }
+                  query: { params: [B] }
+              refId: C
+        noDataState: OK
+        execErrState: Alerting
+        for: 0s
+        annotations:
+          summary: "Collusion pattern detected across agents"
+          description: "Check the Gate Security dashboard for details. Agents may have been auto-suspended."
+        labels:
+          severity: critical
+          team: security
+
+      - uid: tryn-alert-drift-spike
+        title: Agent behavioral drift spike
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: tryn-prom
+            model:
+              expr: max(tryn_gate_drift_score)
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [0.8], type: gt }
+                  operator: { type: and }
+                  query: { params: [B] }
+              refId: C
+        for: 5m
+        annotations:
+          summary: "Agent drift score above 0.8 for 5 minutes"
+        labels:
+          severity: high
+
+  - orgId: 1
+    name: tryn-heal-alerts
+    folder: Tryn-Observed
+    interval: 1m
+    rules:
+      - uid: tryn-alert-fix-success-rate
+        title: Heal fix success rate dropped
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: tryn-prom
+            model:
+              expr: tryn_heal_fix_success_rate
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [0.85], type: lt }
+                  operator: { type: and }
+                  query: { params: [B] }
+              refId: C
+        for: 0s
+        annotations:
+          summary: "Fix success rate is below 85%"
+        labels:
+          severity: high
+
+  - orgId: 1
+    name: tryn-infra-alerts
+    folder: Tryn-Observed
+    interval: 1m
+    rules:
+      - uid: tryn-alert-service-down
+        title: Tryn service down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 120, to: 0 }
+            datasourceUid: tryn-prom
+            model:
+              expr: min by (job) (up{job=~"tryn.*"})
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [1], type: lt }
+                  operator: { type: and }
+                  query: { params: [B] }
+              refId: C
+        for: 1m
+        annotations:
+          summary: "Service {{ $labels.job }} is down"
+        labels:
+          severity: critical
+
+      - uid: tryn-alert-hmac-mismatch
+        title: Audit log HMAC mismatch detected
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 86400, to: 0 }
+            datasourceUid: tryn-prom
+            model:
+              expr: sum(increase(tryn_audit_hmac_mismatch_total[24h]))
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange: { from: 0, to: 0 }
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { params: [0], type: gt }
+                  operator: { type: and }
+                  query: { params: [B] }
+              refId: C
+        for: 0s
+        annotations:
+          summary: "CRITICAL: Audit log tamper detected — run scripts/verify-audit-log.sh immediately"
+        labels:
+          severity: critical
+          team: security

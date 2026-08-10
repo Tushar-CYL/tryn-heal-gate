@@ -1,0 +1,23 @@
+apiVersion: v2
+name: tryn-observed
+description: |
+  Tryn-Observed — two-agent AI security + pipeline self-healing platform.
+  Tryn-Gate is the access firewall (semantic intent + behavioral drift +
+  collusion detection + OPA policy). Tryn-Heal is the pipeline self-healer
+  (dependency graph + RCA + simulation + surgical fix). Both agents talk
+  through a Redpanda causal fabric.
+type: application
+# Spec §24.2 — chart version aligns with the platform's "v1.0.0" release.
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - security
+  - ai-agents
+  - self-healing
+  - policy
+  - langgraph
+maintainers:
+  - name: Tryn-Observed Maintainers
+home: https://github.com/tryn-observed/tryn-observed
+sources:
+  - https://github.com/tryn-observed/tryn-observed

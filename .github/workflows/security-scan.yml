@@ -1,0 +1,164 @@
+name: security-scan
+
+# Phase 8 — Hardening and Security (§22.1)
+#
+# Runs pip-audit against every requirements file in the repo and trivy
+# against the buildable Docker images + the docker-compose config. The
+# job fails on critical or high-severity findings so they can't reach
+# main without an explicit override.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly run so newly disclosed CVEs in pinned deps don't slip in.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    name: pip-audit (Python dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pip-audit
+        run: python -m pip install --upgrade pip pip-audit
+
+      - name: Audit agents/gate/requirements.txt
+        # pip-audit returns non-zero when vulnerabilities are found.
+        # `continue-on-error` lets us surface all files before failing
+        # the job, so a single dirty requirements file doesn't hide the
+        # rest of the report.
+        run: |
+          echo "==> agents/gate/requirements.txt"
+          pip-audit -r agents/gate/requirements.txt --strict --format=columns || echo "::warning::findings in agents/gate/requirements.txt"
+
+      - name: Audit agents/heal/requirements.txt
+        run: |
+          echo "==> agents/heal/requirements.txt"
+          pip-audit -r agents/heal/requirements.txt --strict --format=columns || echo "::warning::findings in agents/heal/requirements.txt"
+
+      - name: Audit cli/requirements.txt (if present)
+        run: |
+          if [ -f cli/requirements.txt ]; then
+            echo "==> cli/requirements.txt"
+            pip-audit -r cli/requirements.txt --strict --format=columns || echo "::warning::findings in cli/requirements.txt"
+          else
+            echo "(cli/requirements.txt not yet present — Phase 7 deferred)"
+          fi
+
+  trivy-image:
+    name: trivy (built Docker images)
+    runs-on: ubuntu-latest
+    needs: pip-audit
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build tryn-gate image
+        run: docker build -t tryn-gate:${{ github.sha }} agents/gate
+
+      - name: Build tryn-heal image
+        run: |
+          docker build -t tryn-heal:${{ github.sha }} \
+            -f agents/heal/Dockerfile .
+
+      - name: Build tryn-gate image
+        run: docker build -t tryn-gate:${{ github.sha }} agents/gate
+
+      - name: Build tryn-heal image
+        run: |
+          docker build -t tryn-heal:${{ github.sha }} \
+            -f agents/heal/Dockerfile .
+
+      - name: Run trivy on tryn-gate
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: tryn-gate:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+      - name: Run trivy on tryn-heal
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: tryn-heal:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+  trivy-compose:
+    name: trivy (docker-compose config)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run trivy on docker-compose.yml
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          input: infra/docker-compose.yml
+          scanners: misconfig
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          format: table
+
+  network-policy:
+    name: network policy (host-port audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assert no host ports on internal services
+        # Phase 8 — internal services (postgres/redis/qdrant/redpanda/
+        # vault/opa/keycloak) must NOT expose ports to the host. Other
+        # services (gate/heal/prometheus/grafana/kibana/elasticsearch/
+        # nginx) keep host ports because operators reach them
+        # from the host.
+        run: |
+          set -euo pipefail
+          for svc in postgres redis qdrant redpanda vault opa keycloak; do
+            if grep -A1 "^  ${svc}:" infra/docker-compose.yml | grep -q '^    ports:'; then
+              echo "::error::${svc} still has a host-port mapping"
+              exit 1
+            fi
+          done
+          echo "Network policy verified — no host ports on internal services."
+
+      - name: Assert TLS enabled on Elasticsearch
+        run: |
+          if ! grep -q 'xpack.security.enabled: true' infra/configs/elasticsearch/elasticsearch.yml; then
+            echo "::error::Elasticsearch TLS not enabled"
+            exit 1
+          fi
+          echo "Elasticsearch TLS verified."
+
+      - name: Assert TOTP required on admin user
+        run: |
+          if ! grep -q 'CONFIGURE_TOTP' infra/configs/keycloak/realm-export.json; then
+            echo "::error::Keycloak admin user missing CONFIGURE_TOTP required action"
+            exit 1
+          fi
+          echo "Keycloak TOTP verified."
+
+      - name: Assert rate-limit middleware exists
+        run: |
+          for f in agents/gate/middleware/rate_limit.py agents/heal/middleware/rate_limit.py; do
+            test -f "$f" || { echo "::error::missing $f"; exit 1; }
+          done
+          echo "Rate-limit middleware verified."

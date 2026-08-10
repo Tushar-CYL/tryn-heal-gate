@@ -1,0 +1,229 @@
+# Default values for the tryn-observed Helm chart.
+# Override any of these with `--set key=value` or `-f my-values.yaml`.
+#
+# Spec §24.2 — production deployment. Defaults match the docker-compose
+# service-host contract: every service talks to the others by DNS name
+# inside the tryn-internal cluster.
+
+# Image registry for all component images. Override this for an internal
+# registry (e.g. harbor.example.com/tryn).
+imageRegistry: docker.io
+imageNamespace: library
+
+# Resource limits/requests for the two agents. Other components are
+# sized via compose defaults; for K8s, tune per-environment.
+gate:
+  replicaCount: 2
+  image:
+    repository: tryn-gate
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  # Phase 8 — rate limit applies to every /gate/request call. The
+  # middleware is fail-open so a Redis outage doesn't block traffic.
+  rateLimitPerMinute: 600
+heal:
+  replicaCount: 2
+  image:
+    repository: tryn-heal
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+
+# LLM routing. Spec §24.2 example: --set llm.provider=groq ...
+llm:
+  # mode: "online" routes through the configured external provider
+  #        (groq/openai/etc). mode: "offline" routes through Ollama.
+  mode: online
+  provider: groq
+  model: llama-3.3-70b-versatile
+  # The API key is read from a secret. Create it with:
+  #   kubectl create secret generic tryn-secrets \
+  #     --from-literal=llm-api-key=sk-...
+  apiKeySecretRef:
+    name: tryn-secrets
+    key: llm-api-key
+  offline:
+    ollamaUrl: http://tryn-ollama:11434
+    ollamaModel: llama3.2:3b
+
+# Slack notifications — used when an escalate-flow needs human approval.
+# Spec §16 — escalate → slack notification → human approve → grant.
+notifications:
+  slack:
+    enabled: false
+    webhookUrlSecretRef:
+      name: tryn-secrets
+      key: slack-webhook-url
+
+# Postgres settings. We deploy a single-node Postgres by default; for
+# production swap in an external managed Postgres (Cloud SQL, RDS, etc.)
+# via the `externalPostgres` block.
+postgresql:
+  enabled: true
+  auth:
+    database: tryndb
+    username: tryn
+    existingSecret: tryn-secrets
+    secretKeys:
+      adminPasswordKey: postgres-admin-password
+      userPasswordKey: postgres-password
+  persistence:
+    size: 20Gi
+
+# Elasticsearch — single-node dev config. Production uses a 3-node
+# cluster; override the image / replicaCount / resources accordingly.
+elasticsearch:
+  enabled: true
+  version: 8.13.4
+  persistence:
+    size: 30Gi
+  tls:
+    enabled: true
+    # Dev: self-signed certs from helm chart. Prod: use cert-manager +
+    # the cluster CA bundle. The Elasticsearch client mounts this bundle.
+    caBundleConfigMap: ""
+
+# Single source of truth for service URLs that agents + UI use to
+# reach each other. Internal DNS only; never expose these externally.
+serviceInternal:
+  postgres: tryn-postgres
+  redis: tryn-redis
+  qdrant: tryn-qdrant
+  elasticsearch: tryn-elasticsearch
+  vault: tryn-vault
+  opa: tryn-opa
+  redpanda: tryn-redpanda
+  litellm: tryn-litellm
+  keycloak: tryn-keycloak
+  grafana: tryn-grafana
+  kibana: tryn-kibana
+  nginx: tryn-nginx
+
+# Generic support-service spec consumed by templates/support-services.yaml.
+# Each entry produces a Deployment + Service pair with the listed ports.
+# Set enabled=false to skip a service (e.g. for prod you swap in a managed
+# Redis and disable the bundled one).
+supportServices:
+  redis:
+    enabled: true
+    serviceName: tryn-redis
+    image:
+      repository: redis
+      tag: 7.2-alpine
+    ports:
+      - name: redis
+        containerPort: 6379
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  qdrant:
+    enabled: true
+    serviceName: tryn-qdrant
+    image:
+      repository: qdrant/qdrant
+      tag: v1.9.4
+    ports:
+      - name: http
+        containerPort: 6333
+      - name: grpc
+        containerPort: 6334
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 1Gi
+  redpanda:
+    enabled: true
+    serviceName: tryn-redpanda
+    image:
+      repository: redpandadata/redpanda
+      tag: v24.1.7
+    ports:
+      - name: kafka
+        containerPort: 9092
+      - name: admin
+        containerPort: 9644
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 2Gi
+  vault:
+    enabled: true
+    serviceName: tryn-vault
+    image:
+      repository: hashicorp/vault
+      tag: 1.16
+    ports:
+      - name: http
+        containerPort: 8200
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
+  opa:
+    enabled: true
+    serviceName: tryn-opa
+    image:
+      repository: openpolicyagent/opa
+      tag: 0.65.0-rootless
+    ports:
+      - name: http
+        containerPort: 8181
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+  litellm:
+    enabled: true
+    serviceName: tryn-litellm
+    image:
+      repository: ghcr.io/berriai/litellm
+      tag: main-stable
+    ports:
+      - name: http
+        containerPort: 4000
+    resources:
+      requests:
+        cpu: 200m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 1Gi
+
+# UI ingress. Off by default — turn on for production.
+ingress:
+  enabled: false
+  className: nginx
+  annotations: {}
+  hosts:
+    - host: tryn.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []

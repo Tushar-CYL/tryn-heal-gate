@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tryn.fullname" . }}-gate
+  labels:
+    {{- include "tryn.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gate
+spec:
+  replicas: {{ .Values.gate.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "tryn.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: gate
+  template:
+    metadata:
+      labels:
+        {{- include "tryn.labels" . | nindent 8 }}
+        app.kubernetes.io/component: gate
+    spec:
+      containers:
+        - name: gate
+          image: "{{ .Values.imageRegistry }}/{{ .Values.imageNamespace }}/{{ .Values.gate.image.repository }}:{{ .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.gate.image.pullPolicy }}
+          env:
+            - name: PG_HOST
+              value: {{ .Values.serviceInternal.postgres }}
+            - name: REDIS_HOST
+              value: {{ .Values.serviceInternal.redis }}
+            - name: QDRANT_HOST
+              value: {{ .Values.serviceInternal.qdrant }}
+            - name: OPA_URL
+              value: "http://{{ .Values.serviceInternal.opa }}:8181"
+            - name: REDPANDA_BROKER
+              value: "{{ .Values.serviceInternal.redpanda }}:9092"
+            - name: LITELLM_URL
+              value: "http://{{ .Values.serviceInternal.litellm }}:4000"
+            - name: LITELLM_PROVIDER
+              value: {{ .Values.llm.provider | quote }}
+            - name: LITELLM_MODEL
+              value: {{ .Values.llm.model | quote }}
+            - name: LITELLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.llm.apiKeySecretRef.name }}
+                  key: {{ .Values.llm.apiKeySecretRef.key }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://{{ .Values.serviceInternal.ui }}-otel-collector:4317"
+            - name: RATE_LIMIT_PER_MINUTE
+              value: {{ .Values.gate.rateLimitPerMinute | quote }}
+            - name: LOG_LEVEL
+              value: "INFO"
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /gate/health
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.gate.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tryn.fullname" . }}-gate
+  labels:
+    {{- include "tryn.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gate
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "tryn.selectorLabels" . | nindent 6 }}
+    app.kubernetes.io/component: gate
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000

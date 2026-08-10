@@ -1,0 +1,65 @@
+{{- /* Common service stubs for the 8 backing services (redis, qdrant,
+       redpanda, vault, opa, litellm). Each Deployment + Service pair is
+       generated the same way; we use a list and a range so adding a
+       service is one entry in values.yaml.
+
+       For Postgres, ES, Grafana, Kibana, Keycloak see the dedicated
+       templates (postgres.yaml, elasticsearch.yaml, grafana.yaml,
+       kibana.yaml, keycloak.yaml). */ -}}
+{{- range $name, $cfg := .Values.supportServices }}
+{{- if $cfg.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tryn.fullname" $ }}-{{ $name }}
+  labels:
+    {{- include "tryn.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "tryn.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $name }}
+  template:
+    metadata:
+      labels:
+        {{- include "tryn.labels" $ | nindent 8 }}
+        app.kubernetes.io/component: {{ $name }}
+    spec:
+      containers:
+        - name: {{ $name }}
+          image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag | default "latest" }}"
+          imagePullPolicy: {{ $cfg.image.pullPolicy | default "IfNotPresent" }}
+          {{- with $cfg.ports }}
+          ports:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $cfg.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml $cfg.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $cfg.serviceName }}
+  labels:
+    {{- include "tryn.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "tryn.selectorLabels" $ | nindent 6 }}
+    app.kubernetes.io/component: {{ $name }}
+  ports:
+    {{- range $cfg.ports }}
+    - name: {{ .name }}
+      port: {{ .containerPort }}
+      targetPort: {{ .containerPort }}
+    {{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,10 @@
+# Empty placeholder that replaces the upstream nginx image's
+# /etc/nginx/conf.d/default.conf. The upstream default serves only
+# static files from /usr/share/nginx/html and would shadow tryn.conf's
+# location blocks (specifically `location /`, which would serve
+# `/usr/share/nginx/html/api/gate/health` as a 404 instead of proxying
+# to tryn-gate).
+#
+# By mounting an empty file here, the only active server block is the
+# one in tryn.conf. If you ever need to bring back the upstream default
+# (e.g. for debugging), just delete this overlay.

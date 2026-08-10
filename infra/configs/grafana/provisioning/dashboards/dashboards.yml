@@ -1,0 +1,15 @@
+apiVersion: 1
+
+providers:
+  - name: 'Tryn Dashboards'
+    orgId: 1
+    folder: 'Tryn-Observed'
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      # Same path the existing 3 dashboards live in (mounted in docker-compose).
+      # The new 5 dashboards from new.md §3 are placed in the same dir.
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

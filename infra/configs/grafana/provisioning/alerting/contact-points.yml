@@ -1,0 +1,42 @@
+apiVersion: 1
+
+# Contact points and routing policy for the Tryn-Observed unified alerting
+# system.
+#
+# v1.0.0 — we use Grafana's `email` contact point as the primary alarm
+# channel because:
+#   1. The Motorola-style "alarm dashboard" experience is delivered by
+#      Grafana itself (this dashboard), so the user sees alerts in the
+#      UI as soon as they hit the dashboard.
+#   2. Email gives an out-of-band alarm to every operator configured in
+#      APPROVER_EMAILS / ALERT_EMAIL without an external Slack workspace.
+#   3. Grafana 10's `slack` contact point type uses the Slack Chat API
+#      (OAuth token + recipient channel) — incompatible with the legacy
+#      webhook URL pattern operators use with simple incoming-webhook
+#      apps. Until Grafana restores the webhook type, we leave Slack
+#      out of provisioning. Add it back once your Grafana has a Slack
+#      Chat API token configured.
+
+contactPoints:
+  - orgId: 1
+    name: tryn-email
+    receivers:
+      - uid: tryn-email-receiver
+        type: email
+        settings:
+          addresses: "oncall@tryn.local,${ALERT_EMAIL}"
+          subject: "Tryn-Observed Alert: {{ .CommonLabels.alertname }}"
+          body: |
+            {{ range .Alerts }}
+            *{{ .Annotations.summary }}*
+            {{ .Annotations.description }}
+            Severity: {{ .Labels.severity }}
+            {{ end }}
+
+policies:
+  - orgId: 1
+    receiver: tryn-email
+    group_by: [alertname, severity]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h

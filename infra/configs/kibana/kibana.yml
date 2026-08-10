@@ -1,0 +1,63 @@
+# Kibana configuration — Tryn-Observed (Phase 8 — TLS enabled).
+#
+# This config is mounted into the tryn-kibana container. The values shown
+# here assume the dev certs that ship under infra/configs/elasticsearch/certs/.
+# Production deployments MUST replace those with certs issued by an internal
+# CA (see docs/secrets-rotation.md#tls-cert-rotation).
+
+server:
+  # Phase 8 — Kibana served over HTTPS.
+  ssl:
+    enabled: true
+    key: /usr/share/kibana/config/certs/kibana.key
+    certificate: /usr/share/kibana/config/certs/kibana.crt
+    # passphrase: <set via KIBANA_SERVER_SSL_KEY_PASSPHRASE env if needed>
+  # Bind to all interfaces so nginx (and any other container in the
+  # tryn-internal network) can proxy to Kibana. The Kibana 8.x default
+  # is `localhost` only, which means /proc/net/tcp shows port 5601
+  # bound to 127.0.0.1 — connection-refused from any other container.
+  host: "0.0.0.0"
+
+server.publicBaseUrl: "https://localhost:5601"
+
+elasticsearch:
+  hosts: ["https://elasticsearch:9200"]
+  # Phase 8 — Elasticsearch now requires xpack.security + TLS. Credentials
+  # come from the env (`ELASTICSEARCH_USERNAME` / `ELASTICSEARCH_PASSWORD`).
+  username: "${KIBANA_ELASTICSEARCH_USERNAME}"
+  password: "${KIBANA_ELASTICSEARCH_PASSWORD}"
+  # Trust the dev CA bundled in infra/configs/elasticsearch/certs/ca.crt.
+  # Kibana 8.13.4 — `ssl.enabled` was removed; the schema infers TLS from
+  # the `https://` host URL. Only `certificateAuthorities` and
+  # `verificationMode` are valid keys here.
+  #
+  # verificationMode=none because the dev CA is a self-signed root and
+  # Node's TLS stack rejects self-signed CA roots when verificationMode=full
+  # (ERR: "self-signed certificate in certificate chain"). Connection is
+  # still encrypted via TLS; we just don't verify the chain in dev.
+  # Production MUST set verificationMode=full with a real internal CA cert.
+  ssl:
+    certificateAuthorities: ["/usr/share/kibana/config/certs/ca.crt"]
+    verificationMode: none
+
+logging:
+  # Send all logs to stdout (console appender) so `docker logs tryn-kibana`
+  # shows the actual startup sequence. Without this, Kibana silently writes
+  # to /var/log/kibana/kibana.log (which doesn't exist on this base image
+  # — /var/log isn't writable from the container) and we have no visibility
+  # into why port 5601 never binds.
+  appenders:
+    console:
+      type: console
+      layout:
+        type: pattern
+        pattern: "[%date][%level][%logger] %message"
+  root:
+    appenders: [console]
+    level: info
+
+# Phase 8 — Kibana spaces are always-on in 8.x; there is no longer a
+# `xpack.security.spaces.enabled` toggle (removed in 8.0). Default
+# behavior already treats new spaces as private to the creator, so
+# operators must explicitly share for cross-team access.
+# xpack.security.spaces.enabled: true   # <- INVALID in 8.13.4: FATAL on boot

@@ -1,0 +1,226 @@
+{
+  "__inputs": [],
+  "__requires": [],
+  "annotations": {
+    "list": [
+      {
+        "datasource": { "type": "elasticsearch", "uid": "tryn-es" },
+        "enable": true,
+        "expr": "",
+        "hide": false,
+        "iconColor": "red",
+        "name": "Collusion Events",
+        "rawQuery": "{\"query\":{\"bool\":{\"must\":[{\"match\":{\"collusion_flag\":true}},{\"range\":{\"created_at\":{\"gte\":\"now-24h\"}}}]}}}",
+        "step": "60s",
+        "target": {
+          "bucketAggs": [],
+          "metrics": [{ "id": "1", "type": "count" }],
+          "query": "collusion_flag:true",
+          "timeField": "created_at"
+        },
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Real-time view of all Gate access decisions, risk scores, and security flags",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": { "lineWidth": 2 },
+          "unit": "reqps"
+        },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "approve" }, "properties": [{ "id": "color", "value": { "fixedColor": "green", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "block" }, "properties": [{ "id": "color", "value": { "fixedColor": "red", "mode": "fixed" } }] },
+          { "matcher": { "id": "byName", "options": "escalate" }, "properties": [{ "id": "color", "value": { "fixedColor": "orange", "mode": "fixed" } }] }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+          "expr": "sum by (decision) (rate(tryn_gate_decisions_total[5m]))",
+          "legendFormat": "{{decision}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Decisions per minute",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.35 },
+              { "color": "red", "value": 0.65 }
+            ]
+          },
+          "unit": "percentunit"
+        }
+      },
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 0 },
+      "id": 2,
+      "options": { "bucketSize": "auto", "fillOpacity": 80 },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+          "expr": "tryn_gate_risk_score_bucket",
+          "refId": "A"
+        }
+      ],
+      "title": "Risk score distribution",
+      "type": "histogram"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 0.5 },
+              { "color": "red", "value": 0.8 }
+            ]
+          },
+          "unit": "short",
+          "min": 0,
+          "max": 1
+        }
+      },
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 0 },
+      "id": 3,
+      "options": { "displayMode": "gradient", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+          "expr": "tryn_gate_drift_score",
+          "legendFormat": "{{agent_id}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Drift score per agent",
+      "type": "bargauge"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }, "unit": "short" }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 8 },
+      "id": 4,
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+          "expr": "tryn_gate_pending_escalations",
+          "refId": "A"
+        }
+      ],
+      "title": "Pending escalations",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit" }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 8 },
+      "id": 5,
+      "options": { "colorMode": "value", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+          "expr": "rate(tryn_gate_decisions_total{decision=\"block\"}[1h]) / rate(tryn_gate_decisions_total[1h])",
+          "refId": "A"
+        }
+      ],
+      "title": "Block rate (1h)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit" }
+      },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 8 },
+      "id": 6,
+      "options": { "colorMode": "value", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+          "expr": "rate(tryn_gate_semantic_flags_total[1h]) / rate(tryn_gate_decisions_total[1h])",
+          "refId": "A"
+        }
+      ],
+      "title": "Semantic mismatch rate (1h)",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": { "unit": "short" },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "agent_name" }, "properties": [{ "id": "displayName", "value": "Agent" }] },
+          { "matcher": { "id": "byName", "options": "Value" }, "properties": [{ "id": "displayName", "value": "Requests/min" }] }
+        ]
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "id": 7,
+      "options": { "footer": { "show": false }, "showHeader": true, "sortBy": [{ "desc": true, "displayName": "Requests/min" }] },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+          "expr": "topk(10, sum by (agent_name) (rate(tryn_gate_decisions_total[5m])))",
+          "legendFormat": "{{agent_name}}",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "title": "Top agents by request volume",
+      "type": "table"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 1 } }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "id": 8,
+      "options": { "legend": { "displayMode": "list" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+          "expr": "sum by (agent_id) (rate(tryn_gate_collusion_events_total[5m]))",
+          "legendFormat": "{{agent_id}}",
+          "refId": "A"
+        }
+      ],
+      "title": "Collusion events per agent",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "tags": ["tryn", "gate", "security"],
+  "time": { "from": "now-6h", "to": "now" },
+  "timepicker": {},
+  "title": "Gate Security Overview",
+  "uid": "tryn-gate-security",
+  "version": 1
+}

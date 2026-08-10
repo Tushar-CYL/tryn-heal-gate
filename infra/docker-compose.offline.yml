@@ -1,0 +1,74 @@
+# Phase 6 — offline-mode Compose override.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.offline.yml up
+#
+# This adds the local Ollama runtime, swaps LiteLLM's config.yaml for
+# config.offline.yaml (which routes ``tryn-default`` to Ollama), and
+# propagates ``LITELLM_PROVIDER=ollama`` to gate + heal so /health
+# endpoints surface the right provider label.
+#
+# Nothing in docker-compose.yml changes — the override is opt-in.
+
+services:
+
+  # -------------------------------------------------------------------------
+  # Phase 6 — local LLM runtime. The image is large (~6GB) so we only pull
+  # when the user opts into offline mode. Mount a persistent volume for
+  # downloaded model weights so a re-deploy doesn't re-pull ~3GB.
+  # -------------------------------------------------------------------------
+  tryn-ollama:
+    image: ollama/ollama:latest
+    container_name: tryn-ollama
+    volumes:
+      - tryn_ollama_models:/root/.ollama
+    networks:
+      - tryn-internal
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /root/.ollama/.ready || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------------
+  # LiteLLM — same image, but the offline config routes models to Ollama
+  # instead of Groq. The upstream config-offline.yaml replaces config.yaml.
+  # -------------------------------------------------------------------------
+  litellm:
+    volumes:
+      - ./configs/litellm/config.offline.yaml:/app/config.yaml:ro
+    environment:
+      GROQ_API_KEY: ""
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-tryn-litellm-dev}
+      LITELLM_LOG: WARN
+      LITELLM_PROVIDER: ollama
+      OLLAMA_API_BASE: http://tryn-ollama:11434
+    depends_on:
+      tryn-ollama:
+        condition: service_started
+
+  # -------------------------------------------------------------------------
+  # Gate / Heal — pass LITELLM_PROVIDER=ollama so /gate/health and
+  # /heal/health label the active runtime correctly. The other env vars
+  # (LITELLM_URL, LITELLM_API_KEY) are inherited from the base compose.
+  # -------------------------------------------------------------------------
+  tryn-gate:
+    environment:
+      LITELLM_PROVIDER: ollama
+      OFFLINE_MODE: "1"
+
+  tryn-heal:
+    environment:
+      LITELLM_PROVIDER: ollama
+      OFFLINE_MODE: "1"
+
+# -------------------------------------------------------------------------
+# Volume for downloaded Ollama model weights (default llama3.2:3b is ~2GB).
+# -------------------------------------------------------------------------
+volumes:
+  tryn_ollama_models:
+    name: tryn_ollama_models

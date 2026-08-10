@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tryn.fullname" . }}-heal
+  labels:
+    {{- include "tryn.labels" . | nindent 4 }}
+    app.kubernetes.io/component: heal
+spec:
+  replicas: {{ .Values.heal.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "tryn.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: heal
+  template:
+    metadata:
+      labels:
+        {{- include "tryn.labels" . | nindent 8 }}
+        app.kubernetes.io/component: heal
+    spec:
+      containers:
+        - name: heal
+          image: "{{ .Values.imageRegistry }}/{{ .Values.imageNamespace }}/{{ .Values.heal.image.repository }}:{{ .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.heal.image.pullPolicy }}
+          env:
+            - name: PG_HOST
+              value: {{ .Values.serviceInternal.postgres }}
+            - name: REDIS_HOST
+              value: {{ .Values.serviceInternal.redis }}
+            - name: QDRANT_HOST
+              value: {{ .Values.serviceInternal.qdrant }}
+            - name: ELASTICSEARCH_URL
+              value: "https://{{ .Values.serviceInternal.elasticsearch }}:9200"
+            - name: ELASTICSEARCH_USERNAME
+              value: "elastic"
+            - name: ELASTICSEARCH_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tryn-secrets
+                  key: elasticsearch-password
+            - name: ELASTICSEARCH_VERIFY_CERTS
+              value: "true"
+            - name: REDPANDA_BROKER
+              value: "{{ .Values.serviceInternal.redpanda }}:9092"
+            - name: LITELLM_URL
+              value: "http://{{ .Values.serviceInternal.litellm }}:4000"
+            - name: LITELLM_PROVIDER
+              value: {{ .Values.llm.provider | quote }}
+            - name: LITELLM_MODEL
+              value: {{ .Values.llm.model | quote }}
+            - name: LITELLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.llm.apiKeySecretRef.name }}
+                  key: {{ .Values.llm.apiKeySecretRef.key }}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://{{ .Values.serviceInternal.ui }}-otel-collector:4317"
+            - name: HEAL_OBSERVER_AUTOSTART
+              value: "1"
+            - name: HEAL_FABRIC_AUTOSTART
+              value: "1"
+            - name: LOG_LEVEL
+              value: "INFO"
+          ports:
+            - name: http
+              containerPort: 8001
+          readinessProbe:
+            httpGet:
+              path: /heal/health
+              port: 8001
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.heal.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tryn.fullname" . }}-heal
+  labels:
+    {{- include "tryn.labels" . | nindent 4 }}
+    app.kubernetes.io/component: heal
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "tryn.selectorLabels" . | nindent 6 }}
+    app.kubernetes.io/component: heal
+  ports:
+    - name: http
+      port: 8001
+      targetPort: 8001

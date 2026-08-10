@@ -1,0 +1,12 @@
+# Tryn-Observed scheduled jobs.
+#
+# Phase 8 / R4 — Vault AppRole secret-id rotation (weekly).
+# Phase 8 / R5 — Audit-log HMAC digest (nightly).
+#
+# Times are UTC. The internal container runs supercronic with this file
+# mounted at /etc/crontabs/root.
+
+# m h dom mon dow command
+30 2  * * 0 bash /scripts/rotate-vault-secrets.sh >> /var/log/tryn-rotation.log 2>&1
+0  1  * * * bash /scripts/compute-audit-hmac.sh     >> /var/log/tryn-hmac.log 2>&1
+0  2  * * * bash /scripts/backup-all.sh             >> /var/log/tryn-backup.log 2>&1

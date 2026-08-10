@@ -1,0 +1,15 @@
+# Elasticsearch / Kibana / Grafana dev certs (Phase 8)
+#
+# Production certs live in Vault (and on the host filesystem, mounted
+# read-only into the containers). For dev, this directory must contain:
+#
+#   es.crt              — ES HTTP + transport cert (PKCS12 → PEM)
+#   es.key              — ES HTTP + transport key (PEM, no passphrase)
+#   kibana.crt          — Kibana server cert (PEM)
+#   kibana.key          — Kibana server key (PEM)
+#   grafana.crt         — Grafana server cert (PEM)
+#   grafana.key         — Grafana server key (PEM)
+#   ca.crt              — CA used to sign all of the above
+#
+# Run scripts/init-elasticsearch-certs.sh (added in a follow-up) to
+# generate them with openssl. Do NOT commit real certs.

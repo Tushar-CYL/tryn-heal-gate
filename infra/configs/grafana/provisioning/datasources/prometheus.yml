@@ -1,0 +1,71 @@
+apiVersion: 1
+
+datasources:
+  # Phase 11 — UID aligned with the new dashboard JSONs in dashboards/.
+  # Existing dashboards (gate-overview, heal-overview, infrastructure) reference
+  # the default UID — uid:prometheus is implicit when omitted. The new
+  # dashboards from new.md §3 explicitly use uid:tryn-prom, so we keep both
+  # usable: this one is the default + still UID-prometheus for backwards compat.
+  - name: Prometheus
+    uid: tryn-prom
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true
+    jsonData:
+      timeInterval: 15s
+
+  # Phase 8/11 — ES is HTTPS-only + auth-protected. The host alias resolves
+  # to tryn-elasticsearch; credentials come from the compose env via
+  # Grafana's `${ELASTICSEARCH_*}` env substitution. TLS verify is disabled
+  # because the dev cert is self-signed; production should flip this to true
+  # once the internal CA is in place.
+  - name: Tryn-Elasticsearch
+    uid: tryn-es
+    type: elasticsearch
+    access: proxy
+    url: https://elasticsearch:9200
+    basicAuth: true
+    basicAuthUser: ${ELASTICSEARCH_USERNAME}
+    secureJsonData:
+      basicAuthPassword: ${ELASTICSEARCH_PASSWORD}
+    database: "[tryn-gate-]YYYY.MM.DD"
+    jsonData:
+      index: "tryn-gate-*"
+      timeField: created_at
+      logLevelField: decision
+      logMessageField: request_text
+      esVersion: "8.0.0"
+      maxConcurrentShardRequests: 5
+      tlsSkipVerify: true
+
+  - name: Tryn-Elasticsearch-Heal
+    uid: tryn-es-heal
+    type: elasticsearch
+    access: proxy
+    url: https://elasticsearch:9200
+    basicAuth: true
+    basicAuthUser: ${ELASTICSEARCH_USERNAME}
+    secureJsonData:
+      basicAuthPassword: ${ELASTICSEARCH_PASSWORD}
+    jsonData:
+      index: "tryn-heal-*"
+      timeField: created_at
+      esVersion: "8.0.0"
+      tlsSkipVerify: true
+
+  - name: Tryn-Elasticsearch-Fabric
+    uid: tryn-es-fabric
+    type: elasticsearch
+    access: proxy
+    url: https://elasticsearch:9200
+    basicAuth: true
+    basicAuthUser: ${ELASTICSEARCH_USERNAME}
+    secureJsonData:
+      basicAuthPassword: ${ELASTICSEARCH_PASSWORD}
+    jsonData:
+      index: "tryn-causal-*"
+      timeField: created_at
+      esVersion: "8.0.0"
+      tlsSkipVerify: true

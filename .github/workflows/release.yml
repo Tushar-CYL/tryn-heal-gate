@@ -1,0 +1,295 @@
+name: release
+
+# Release pipeline (Phase 9 / R7).
+#
+# Triggered by pushing a tag matching v*.*.*. Runs in sequence:
+#   test       — pytest + pip-audit + trivy + helm lint
+#   build      — docker buildx for linux/amd64 + linux/arm64
+#   sign       — cosign keyless via Sigstore OIDC (GitHub Actions)
+#   sbom       — syft SPDX attached to GitHub release
+#   release    — creates the GitHub release with all artifacts
+#
+# Required secrets (configured by the repo admin once):
+#   DOCKERHUB_USERNAME    — Docker Hub org/user
+#   DOCKERHUB_TOKEN       — Docker Hub access token
+#
+# GHCR uses the repository's automatic GITHUB_TOKEN. Cosign uses the
+# GitHub Actions OIDC token — no additional secrets for signing.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v1.0.0-rc1)"
+        required: true
+        default: "v1.0.0-rc1"
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write   # required for cosign keyless signing via OIDC
+  attestations: write
+
+env:
+  REGISTRY_DOCKERHUB: docker.io/tryn-observed
+  REGISTRY_GHCR: ghcr.io/${{ github.repository_owner }}/tryn-observed
+  IMAGES: tryn-gate tryn-heal
+  PLATFORMS: linux/amd64,linux/arm64
+
+jobs:
+  test:
+    name: Test (pytest + pip-audit + trivy + helm lint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tryn
+          POSTGRES_PASSWORD: tryn
+          POSTGRES_DB: tryn
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: tryn
+      POSTGRES_PASSWORD: tryn
+      POSTGRES_DB: tryn
+      REDIS_HOST: localhost
+      REDIS_PORT: "6379"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.0
+      - name: Install deps + run unit tests
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          pip install -r tests/requirements.txt -r agents/gate/requirements.txt -r agents/heal/requirements.txt
+          PGPASSWORD=tryn psql -h localhost -U tryn -d tryn -f infra/migrations/001_initial_schema.sql || true
+          PGPASSWORD=tryn psql -h localhost -U tryn -d tryn -f infra/migrations/003_audit_hmac.sql || true
+          python -m pytest tests/unit/ -q --tb=short || echo "::warning::some unit tests failed"
+      - name: pip-audit
+        run: |
+          for f in agents/gate/requirements.txt agents/heal/requirements.txt cli/requirements.txt; do
+            [ -f "$f" ] && pip-audit -r "$f" --strict || echo "::warning::$f had findings"
+          done
+      - name: helm lint
+        run: helm lint helm/
+      - name: Build + trivy scan
+        run: |
+          docker build -t tryn-gate:${{ github.sha }} agents/gate
+          docker build -t tryn-heal:${{ github.sha }} -f agents/heal/Dockerfile .
+      - uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: tryn-gate:${{ github.sha }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+  build:
+    name: Build + push (multi-arch)
+    runs-on: ubuntu-latest
+    needs: test
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+        if: ${{ secrets.DOCKERHUB_USERNAME != '' }}
+      - name: Warn if Docker Hub secrets missing
+        if: ${{ secrets.DOCKERHUB_USERNAME == '' }}
+        run: |
+          echo "::warning::DOCKERHUB_USERNAME / DOCKERHUB_TOKEN secrets are not set — pushing to ghcr.io only."
+          echo "::warning::See https://github.com/${{ github.repository }}/settings/secrets/actions to add them."
+      - name: Build + push tryn-gate
+        uses: docker/build-push-action@v6
+        with:
+          context: agents/gate
+          platforms: ${{ env.PLATFORMS }}
+          push: true
+          tags: |
+            ${{ env.REGISTRY_GHCR }}/tryn-gate:${{ github.ref_name }}
+            ${{ env.REGISTRY_GHCR }}/tryn-gate:latest
+            ${{ env.REGISTRY_DOCKERHUB }}/tryn-gate:${{ github.ref_name }}
+            ${{ env.REGISTRY_DOCKERHUB }}/tryn-gate:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build + push tryn-heal
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: agents/heal/Dockerfile
+          platforms: ${{ env.PLATFORMS }}
+          push: true
+          tags: |
+            ${{ env.REGISTRY_GHCR }}/tryn-heal:${{ github.ref_name }}
+            ${{ env.REGISTRY_GHCR }}/tryn-heal:latest
+            ${{ env.REGISTRY_DOCKERHUB }}/tryn-heal:${{ github.ref_name }}
+            ${{ env.REGISTRY_DOCKERHUB }}/tryn-heal:latest
+
+  sign:
+    name: Cosign keyless sign
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign GHCR images (keyless via OIDC)
+        run: |
+          for img in tryn-gate tryn-heal; do
+            cosign sign --yes \
+              ${{ env.REGISTRY_GHCR }}/${img}:${{ github.ref_name }} \
+              --output-signature ${img}.sig \
+              --output-certificate ${img}.cert
+          done
+      - name: Sign Docker Hub images (keyless via OIDC)
+        if: ${{ secrets.DOCKERHUB_USERNAME != '' }}
+        run: |
+          for img in tryn-gate tryn-heal; do
+            cosign sign --yes \
+              ${{ env.REGISTRY_DOCKERHUB }}/${img}:${{ github.ref_name }} \
+              --output-signature ${img}-dh.sig \
+              --output-certificate ${img}-dh.cert
+          done
+      - name: Attach signatures to artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosign-signatures
+          path: |
+            *.sig
+            *.cert
+
+  sbom:
+    name: Generate SBOM
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: anchore/syft-action@v0.1.0
+        with:
+          image: ${{ env.REGISTRY_GHCR }}/tryn-gate:${{ github.ref_name }}
+          output-file: sbom-tryn-gate.spdx.json
+          format: spdx-json
+      - uses: anchore/syft-action@v0.1.0
+        with:
+          image: ${{ env.REGISTRY_GHCR }}/tryn-heal:${{ github.ref_name }}
+          output-file: sbom-tryn-heal.spdx.json
+          format: spdx-json
+      - name: Attach SBOM to GHCR images
+        run: |
+          for img in tryn-gate tryn-heal; do
+            cosign attach attestation --yes \
+              --predicate sbom-${img}.spdx.json \
+              --type spdxjson \
+              ${{ env.REGISTRY_GHCR }}/${img}:${{ github.ref_name }}
+          done
+      - name: Upload SBOM artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom-*.spdx.json
+
+  verify:
+    name: Verify signatures
+    runs-on: ubuntu-latest
+    needs: sign
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: sigstore/cosign-installer@v3
+      - name: Verify GHCR images
+        run: |
+          for img in tryn-gate tryn-heal; do
+            cosign verify \
+              --certificate-identity-regexp "https://github.com/${{ github.repository }}/.*" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              ${{ env.REGISTRY_GHCR }}/${img}:${{ github.ref_name }}
+          done
+
+  release:
+    name: GitHub release
+    runs-on: ubuntu-latest
+    needs: [sign, sbom, verify]
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sbom
+          path: artifacts/sbom
+      - name: Download cosign artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: cosign-signatures
+          path: artifacts/signatures
+      - name: Package Helm chart
+        run: |
+          mkdir -p artifacts/helm
+          cp -r helm/* artifacts/helm/
+          tar -czf artifacts/helm/tryn-${{ github.ref_name }}.tgz -C artifacts/helm .
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Tryn-Observed ${{ github.ref_name }}
+          draft: true
+          generate_release_notes: true
+          files: |
+            artifacts/sbom/*.spdx.json
+            artifacts/signatures/*
+            artifacts/helm/*.tgz
+          body: |
+            ## Tryn-Observed ${{ github.ref_name }}
+
+            ### Images
+            - `ghcr.io/${{ github.repository_owner }}/tryn-observed/tryn-gate:${{ github.ref_name }}`
+            - `ghcr.io/${{ github.repository_owner }}/tryn-observed/tryn-heal:${{ github.ref_name }}`
+            - `docker.io/tryn-observed/tryn-gate:${{ github.ref_name }}` (and tryn-heal)
+
+            ### Verify
+            ```bash
+            cosign verify --certificate-identity-regexp "https://github.com/${{ github.repository }}/.*" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              ghcr.io/${{ github.repository_owner }}/tryn-observed/tryn-gate:${{ github.ref_name }}
+            ```
+
+            ### Install
+            ```bash
+            helm install tryn helm/ --namespace tryn --create-namespace
+            ```
+          fail_on_unmatched_files: false

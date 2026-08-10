@@ -1,0 +1,109 @@
+{
+  "description": "Live pipeline component health, active healing cycles, and fix memory performance",
+  "editable": true,
+  "graphTooltip": 1,
+  "id": null,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }, "unit": "short" } },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "tryn-prom" }, "expr": "tryn_heal_active_healings", "refId": "A" }],
+      "title": "Active healings",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "thresholds": { "steps": [{ "color": "red", "value": null }, { "color": "orange", "value": 0.7 }, { "color": "green", "value": 0.85 }] } } },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "id": 2,
+      "options": { "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "tryn-prom" }, "expr": "tryn_heal_fix_success_rate", "refId": "A" }],
+      "title": "Fix success rate (7d)",
+      "type": "gauge"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "id": 3,
+      "options": { "colorMode": "value", "reduceOptions": { "calcs": ["mean"] } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "tryn-prom" }, "expr": "tryn_heal_mttr_seconds", "refId": "A" }],
+      "title": "Mean time to recovery",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": { "defaults": { "unit": "percentunit" } },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "id": 4,
+      "options": { "colorMode": "value", "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "tryn-prom" }, "expr": "tryn_heal_memory_hit_rate", "refId": "A" }],
+      "title": "Fix memory hit rate",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2 } }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "id": 5,
+      "options": { "legend": { "displayMode": "list" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "tryn-prom" }, "expr": "sum by (failure_category) (rate(tryn_heal_fixes_total[5m]))", "legendFormat": "{{failure_category}}", "refId": "A" }
+      ],
+      "title": "Healing cycles by failure category",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": { "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2 } }
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "id": 6,
+      "options": { "legend": { "displayMode": "list" } },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "tryn-prom" }, "expr": "tryn_heal_mttr_seconds", "legendFormat": "{{failure_category}}", "refId": "A" }
+      ],
+      "title": "MTTR by failure category",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "component_id" }, "properties": [{ "id": "displayName", "value": "Component" }] },
+          { "matcher": { "id": "byName", "options": "pipeline_id" }, "properties": [{ "id": "displayName", "value": "Pipeline" }] },
+          { "matcher": { "id": "byName", "options": "health" }, "properties": [{ "id": "displayName", "value": "Status" }, { "id": "custom.displayMode", "value": "color-background" }, { "id": "mappings", "value": [{ "type": "value", "options": { "healthy": { "color": "green", "text": "healthy" }, "degraded": { "color": "orange", "text": "degraded" }, "failed": { "color": "red", "text": "failed" }, "healing": { "color": "blue", "text": "healing" } } }] }] }
+        ]
+      },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 12 },
+      "id": 7,
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+          "expr": "tryn_heal_component_health",
+          "instant": true,
+          "legendFormat": "",
+          "refId": "A"
+        }
+      ],
+      "title": "Pipeline component health table",
+      "type": "table",
+      "transformations": [{ "id": "labelsToFields", "options": {} }]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "tags": ["tryn", "heal", "pipeline"],
+  "time": { "from": "now-24h", "to": "now" },
+  "title": "Pipeline Health and Heal Overview",
+  "uid": "tryn-pipeline-health",
+  "version": 1
+}

@@ -1,0 +1,104 @@
+# OpenTelemetry Collector — Tryn-Observed (Phase 1 + Phase 5)
+# Phase 5 added: traces + logs also export to Elasticsearch so the
+# Kibana index patterns (tryn-gate-*, tryn-heal-*, tryn-otel-*) have
+# data to render. The ES exporter uses a daily index naming convention
+# shared by the application's own emitters.
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch:
+    timeout: 5s
+    send_batch_size: 1024
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  # Phase 8 / R10 — tail-based sampling.
+  #
+  # Strategy:
+  #   - ALL blocked + escalation decisions are kept (security signal).
+  #   - Heal events are kept (operational signal).
+  #   - Routine approve decisions are sampled at 10% to keep ES load
+  #     bounded under high traffic.
+  #
+  # The filter is on span attributes set by Gate/Heal: `tryn.decision`
+  # and `tryn.event_type`. If a span has neither attribute (e.g. raw
+  # OTLP from a third party), it is dropped — this is a security
+  # platform, not a generic APM.
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 50000
+    expected_new_traces_per_sec: 1000
+    policies:
+      - name: keep-blocked-and-escalations
+        type: string_attribute
+        string_attribute:
+          key: tryn.decision
+          values: [block, escalate]
+      - name: keep-heal-events
+        type: string_attribute
+        string_attribute:
+          key: tryn.event_type
+          values: [heal_resolved, heal_degraded, heal_started, collusion_detected, auto_suspended]
+      - name: sample-low-risk-approves
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: 10
+
+exporters:
+  logging:
+    verbosity: detailed
+    sampling_initial: 5
+    sampling_thereafter: 200
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    const_labels:
+      cluster: tryn-observed
+      phase: foundation
+  # Phase 5 — Elasticsearch exporter. Lands all spans into a daily index
+  # ``tryn-otel-spans-YYYY.MM.DD``. The Gate / Heal apps also write
+  # their own structured events to ``tryn-gate-*`` and ``tryn-heal-*`` via
+  # their service clients directly, not through this collector.
+  elasticsearch:
+    # Quote the env-substituted value so the YAML parser sees a
+    # flow-sequence of strings; the bare `[${env:...}]` form is
+    # interpreted as a flow mapping.
+    endpoints: ["${env:ELASTICSEARCH_URL}"]
+    user: ${env:ELASTICSEARCH_USERNAME}
+    password: ${env:ELASTICSEARCH_PASSWORD}
+    logs_index: tryn-otel-logs
+    traces_index: tryn-otel-spans
+    # Phase 8 — dev cert is self-signed; skip TLS verification. In
+    # production the cert comes from the internal CA, so this flips
+    # to false. The OTel ES exporter's `tls` block lives under the
+    # exporter config.
+    tls:
+      insecure_skip_verify: true
+    # Daily index naming convention so retention policies can prune
+    # per-day via ILM later.
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, tail_sampling, batch]
+      exporters: [logging, elasticsearch]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [logging, prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [logging, elasticsearch]
+
+  telemetry:
+    logs:
+      level: info

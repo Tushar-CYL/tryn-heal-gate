@@ -1,0 +1,56 @@
+# Prometheus configuration for Tryn-Observed (Phase 1)
+# Scrapes the infrastructure services. Agent targets (tryn-gate, tryn-heal)
+# are added in Phases 2/3 — the placeholders below will fail silently until then.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    cluster: tryn-observed
+    phase: foundation
+
+# -----------------------------------------------------------------------------
+# Scrape targets
+# -----------------------------------------------------------------------------
+scrape_configs:
+  # Prometheus itself
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # OTel Collector exposes Prometheus metrics on :8889
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:8889"]
+
+  # Tryn-Gate (Phase 2)
+  - job_name: tryn-gate
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["tryn-gate:8000"]
+        labels: { service: gate }
+
+  # Tryn-Heal (Phase 3)
+  - job_name: tryn-heal
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["tryn-heal:8001"]
+        labels: { service: heal }
+
+  # LiteLLM exposes Prometheus metrics
+  - job_name: litellm
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["litellm:4000"]
+
+  # Grafana exposes its own metrics
+  - job_name: grafana
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["grafana:3000"]
+
+  # Keycloak exposes metrics on /metrics/ (real endpoint in Phase 8 hardening)
+  - job_name: keycloak
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["keycloak:8080"]

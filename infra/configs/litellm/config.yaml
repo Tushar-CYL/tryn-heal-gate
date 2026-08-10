@@ -1,0 +1,22 @@
+# LiteLLM routing config — Tryn-Observed (Phase 1 online mode)
+# Offline mode override ships in Phase 6.
+
+model_list:
+  - model_name: tryn-default
+    litellm_params:
+      model: groq/llama-3.3-70b-versatile
+      api_key: os.environ/GROQ_API_KEY
+
+  - model_name: tryn-fast
+    litellm_params:
+      model: groq/llama-3.1-8b-instant
+      api_key: os.environ/GROQ_API_KEY
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  telemetry: false
+
+litellm_settings:
+  drop_params: true
+  set_verbose: false
+  request_timeout: 60

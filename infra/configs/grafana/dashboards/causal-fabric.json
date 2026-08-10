@@ -1,0 +1,87 @@
+{
+  "description": "Cross-agent signal layer — what Gate and Heal are telling each other via Redpanda",
+  "editable": true,
+  "id": null,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 2 } } },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "legend": { "displayMode": "table", "placement": "right" }, "tooltip": { "mode": "multi" } },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "tryn-prom" }, "expr": "redpanda_kafka_consumer_group_lag{group=\"tryn-gate\",topic=~\"tryn.*\"}", "legendFormat": "{{topic}}", "refId": "A" }
+      ],
+      "title": "Redpanda consumer lag — all Tryn topics",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "tryn-prom" },
+      "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "palette-classic" }, "custom": { "lineWidth": 1 } } },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "id": 2,
+      "options": { "legend": { "displayMode": "list" } },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "tryn-prom" }, "expr": "sum by (topic) (rate(redpanda_kafka_topic_messages_in[5m]))", "legendFormat": "{{topic}}", "refId": "A" }
+      ],
+      "title": "Messages per minute per topic",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "elasticsearch", "uid": "tryn-es-fabric" },
+      "fieldConfig": { "defaults": {} },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "id": 3,
+      "options": { "showHeader": true },
+      "targets": [
+        {
+          "alias": "",
+          "bucketAggs": [{ "field": "created_at", "id": "2", "settings": { "interval": "auto", "min_doc_count": "0", "trimEdges": "0" }, "type": "date_histogram" }],
+          "datasource": { "type": "elasticsearch", "uid": "tryn-es-fabric" },
+          "metrics": [{ "id": "1", "type": "count" }],
+          "query": "signal_type:elevated_scrutiny OR signal_type:security_investigation",
+          "refId": "A",
+          "timeField": "created_at"
+        }
+      ],
+      "title": "Cross-agent signals timeline",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "elasticsearch", "uid": "tryn-es-fabric" },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "signal_type" }, "properties": [{ "id": "displayName", "value": "Type" }] },
+          { "matcher": { "id": "byName", "options": "source" }, "properties": [{ "id": "displayName", "value": "From" }] },
+          { "matcher": { "id": "byName", "options": "target" }, "properties": [{ "id": "displayName", "value": "To" }] },
+          { "matcher": { "id": "byName", "options": "expires_at" }, "properties": [{ "id": "displayName", "value": "Expires" }, { "id": "unit", "value": "dateTimeFromNow" }] }
+        ]
+      },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 16 },
+      "id": 4,
+      "options": { "showHeader": true, "sortBy": [{ "desc": true, "displayName": "Time" }] },
+      "targets": [
+        {
+          "alias": "",
+          "bucketAggs": [],
+          "datasource": { "type": "elasticsearch", "uid": "tryn-es-fabric" },
+          "metrics": [{ "id": "1", "type": "raw_document" }],
+          "query": "*",
+          "refId": "A",
+          "timeField": "created_at"
+        }
+      ],
+      "title": "All causal signals — last 24h",
+      "type": "table",
+      "transformations": [{ "id": "extractFields", "options": { "source": "_source" } }]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "tags": ["tryn", "fabric", "redpanda"],
+  "time": { "from": "now-24h", "to": "now" },
+  "title": "Causal Fabric",
+  "uid": "tryn-causal-fabric",
+  "version": 1
+}

@@ -1,0 +1,8 @@
+# Patterns to ignore in the helm chart directory (used by `helm package`).
+
+# Vendored chart deps (none yet, but reserved for future Bitnami etc.)
+charts/
+*.tgz
+
+# Rendered output for offline tests
+dist/

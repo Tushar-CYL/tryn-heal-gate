@@ -1,0 +1,23 @@
+# NOTES.txt — printed on `helm install`.
+Tryn-Observed has been installed in namespace {{ .Release.Namespace }}.
+
+Service URLs (inside the cluster):
+  Tryn UI:    http://{{ .Values.serviceInternal.ui }}
+  Tryn-Gate:  http://{{ include "tryn.fullname" . }}-gate:8000
+  Tryn-Heal:  http://{{ include "tryn.fullname" . }}-heal:8001
+
+Verify the deployment:
+  kubectl get pods -n {{ .Release.Namespace }}
+  kubectl port-forward svc/{{ include "tryn.fullname" . }}-gate 8000:8000 -n {{ .Release.Namespace }}
+  curl http://localhost:8000/gate/health
+
+Default credentials (DEV ONLY — change before production):
+  Grafana:  admin / admin
+  Kibana:   (no auth in dev; HTTPS only)
+  Keycloak: admin / admin
+  Vault:    tryn-dev-root-token
+
+To uninstall:
+  helm uninstall {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+For air-gapped installs see scripts/export-helm.sh.
