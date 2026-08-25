@@ -270,6 +270,36 @@ services:
     logging: *logging
     restart: unless-stopped
 
+  # ---------------------------------------------------------------------------
+  # redpanda-init — one-shot: create the six causal-fabric topics so the
+  # Gate<->Heal fabric works on a fresh install. Without this the topics only
+  # exist if auto-creation happens to fire on first produce, and consumers that
+  # `assign()` a non-existent topic get nothing. Idempotent: `rpk topic create`
+  # is a no-op if the topic already exists, so this is safe on every boot.
+  # ---------------------------------------------------------------------------
+  redpanda-init:
+    image: redpandadata/redpanda:v24.1.7
+    container_name: tryn-redpanda-init
+    restart: "no"
+    networks:
+      - tryn-internal
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        BROKER=redpanda:9092
+        for t in tryn.gate.decisions tryn.gate.flags tryn.pipeline.failures \
+                 tryn.heal.resolutions tryn.heal.degraded tryn.causal.signals; do
+          echo "[redpanda-init] ensure topic $$t"
+          rpk topic create "$$t" --brokers "$$BROKER" --partitions 3 --replicas 1 || true
+        done
+        echo "[redpanda-init] topics:"
+        rpk topic list --brokers "$$BROKER"
+    logging: *logging
+
   prometheus:
     image: prom/prometheus:v2.52.0
     container_name: tryn-prometheus
@@ -450,6 +480,8 @@ services:
         condition: service_healthy
       litellm:
         condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
     healthcheck:
       <<: *hc
       test: ["CMD-SHELL", "python -c \"import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/gate/health',timeout=3); sys.exit(0 if r.status==200 else 1)\""]
@@ -540,6 +572,8 @@ services:
         condition: service_healthy
       litellm:
         condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
     healthcheck:
       <<: *hc
       test: ["CMD-SHELL", "python -c \"import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8001/heal/health',timeout=3); sys.exit(0 if r.status==200 else 1)\""]

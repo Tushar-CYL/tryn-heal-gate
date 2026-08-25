@@ -8,43 +8,72 @@ See `tryn-observed-master-doc.md` for the complete product specification.
 
 ---
 
-## Quick Start (Development)
+## Quick Start
 
 ### Prerequisites
-- Docker 24+ with Compose v2
+- Docker 24+ with Compose v2 (Docker Desktop on Windows/macOS, or Docker Engine on Linux)
+- Python 3.12+ and pip
 - 8 GB RAM minimum (16 GB recommended)
-- Linux or Windows 11 with Docker Desktop (WSL2 backend)
-- Git Bash (Windows) for shell scripts
+- Git Bash on Windows (to run `scripts/install.sh`)
 
-### One-shot setup
+> **Read `docs/docker-reliability.md` first.** A couple of one-time host
+> settings (WSL2 memory cap, global log rotation) keep the Docker daemon
+> rock-solid under the boot storm. Tryn **never restarts Docker itself** — only
+> individual service containers.
+
+### Get running
 
 ```bash
-cp .env.example .env
-# edit .env if you want to override default passwords
-
-bash scripts/verify-phase1.sh
+git clone https://github.com/<your-org>/tryn-observed
+cd tryn-observed
+bash scripts/install.sh
 ```
 
-The verification script will:
-1. Bring up all 15 services (with dev host-port overrides)
-2. Wait for health checks to pass
-3. Initialize Qdrant collections, Redpanda topics, ES index templates, Keycloak realm, Vault AppRole
-4. Run the unit test suite
-5. Print a status table
+`scripts/install.sh`:
+1. Installs the `tryn` CLI (`pip install -e .`; falls back to `python -m cli.tryn` if `tryn` isn't on PATH yet).
+2. Pulls the third-party images and builds the Tryn service images (`tryn install`).
+3. Runs `tryn start`, which walks you through a ~2-minute setup wizard (admin
+   identity, LLM provider + API key with a live connection test, Slack/email,
+   deployment mode), **generates strong secrets automatically**, boots the full
+   stack, self-initializes it (Postgres schema, Qdrant collections, Redpanda
+   topics, Keycloak realm), runs health checks, and prints your URLs.
 
-If everything passes, you'll see `Phase 1 complete` followed by a list of URLs and credentials.
+Your one-time login credentials are saved to `~/.tryn/init-creds.txt` (chmod 600).
 
-### Default credentials (dev only)
+### Day-to-day CLI
 
-| Service     | URL                    | User    | Password                |
-|-------------|------------------------|---------|-------------------------|
-| Grafana     | http://localhost:3000  | admin   | admin                   |
-| Kibana      | http://localhost:5601  | —       | (no auth in dev)        |
-| Keycloak    | http://localhost:8080  | admin   | admin                   |
-| Vault (dev) | http://localhost:8200  | —       | `tryn-dev-root-token`   |
-| Tryn-Gate   | http://localhost:8000  | —       | API key from registration |
-| Tryn-Heal   | http://localhost:8001  | —       | API key from registration |
-| NGINX       | http://localhost       | —       | Redirects to Grafana    |
+```bash
+tryn status          # health of every service (one Docker call, daemon-friendly)
+tryn logs gate       # tail a service's logs (also: tryn logs heal)
+tryn restart         # rolling restart — containers only, never the daemon
+tryn stop            # graceful shutdown (data volumes preserved)
+tryn update          # pull latest + rebuild + restart
+tryn backup          # dump all data to an archive
+tryn resetpassword   # rotate Grafana / Kibana / Keycloak / control-plane passwords
+tryn config          # re-run the setup wizard
+```
+
+### Reachable URLs (default prod-posture compose)
+
+| Service    | URL                          | Notes                     |
+|------------|------------------------------|---------------------------|
+| Ingress    | http://localhost/            | nginx → Grafana           |
+| Gate API   | http://localhost:8000/docs   | OpenAPI docs              |
+| Heal API   | http://localhost:8001/docs   | OpenAPI docs              |
+| Grafana    | https://localhost:3000       | self-signed dev cert      |
+| Kibana     | https://localhost:5601       | self-signed dev cert      |
+| Prometheus | http://localhost:9090        |                           |
+
+Internal services (PostgreSQL, Redis, Qdrant, Redpanda, Vault, OPA, Keycloak)
+have **no host ports** in the default posture — reach them through the nginx
+ingress or `docker compose exec`. Passwords are the generated ones in
+`~/.tryn/init-creds.txt`, not `admin/admin`.
+
+> **Deploying on a server (non-loopback host)?** The repo ships self-signed
+> **dev** TLS certs, and `tryn start` will refuse to boot with them on a
+> networked host. Generate real certs first:
+> `bash scripts/generate-certs.sh --self-signed <your-domain>` (or
+> `--letsencrypt` / `--from-ca`), then `tryn start`.
 
 ---
 

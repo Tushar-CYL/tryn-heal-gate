@@ -122,13 +122,19 @@ def _print_launch_panel(config: dict) -> None:
     urls = Table(title="Your platform URLs", show_header=False, show_lines=False)
     urls.add_column("Service", style="cyan")
     urls.add_column("URL", style="bold")
+    # Only URLs that are actually reachable from the host in the default
+    # (prod-posture) compose. Internal services (postgres/redis/qdrant/
+    # redpanda/vault/opa/keycloak) have no host ports — reach them through the
+    # nginx ingress or `docker compose exec`. Grafana/Kibana serve HTTPS with a
+    # self-signed dev cert, so your browser will warn on first visit.
     for label, url in [
-        ("Control plane", "http://localhost:3100"),
-        ("Grafana", "http://localhost:3000"),
-        ("Kibana", "http://localhost:5601"),
-        ("Keycloak admin", "http://localhost:8080/admin"),
+        ("Ingress (nginx)", "http://localhost/  (redirects to Grafana)"),
         ("Gate API", "http://localhost:8000/docs"),
         ("Heal API", "http://localhost:8001/docs"),
+        ("Grafana", "https://localhost:3000  (self-signed cert)"),
+        ("Kibana", "https://localhost:5601  (self-signed cert)"),
+        ("Prometheus", "http://localhost:9090"),
+        ("Keycloak admin", "internal — via nginx or `tryn logs keycloak`"),
     ]:
         urls.add_row(label, url)
     console.print(urls)
