@@ -59,10 +59,9 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
-      volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: {{ include "tryn.fullname" . }}-postgres-data
+  # The `data` mount is backed by the volumeClaimTemplate below — a
+  # StatefulSet must NOT also declare a pod `volumes:` entry of the same
+  # name (Kubernetes rejects the duplicate volume name at apply time).
   volumeClaimTemplates:
     - metadata:
         name: data
