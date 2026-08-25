@@ -36,7 +36,11 @@ CREATE INDEX idx_agents_owner_email ON agents (owner_email);
 CREATE TABLE gate_audit_log (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     request_id      UUID NOT NULL,
-    agent_id        UUID NOT NULL REFERENCES agents(id),
+    -- NB: intentionally NOT a foreign key to agents(id). The audit log must
+    -- record every decision — including blocks against unknown / unregistered
+    -- agents, which are the most security-relevant events. A FK here would
+    -- reject exactly those rows. agent_id is still indexed for lookups.
+    agent_id        UUID NOT NULL,
     resource        TEXT NOT NULL,
     action          VARCHAR(50) NOT NULL,
     request_text    TEXT,

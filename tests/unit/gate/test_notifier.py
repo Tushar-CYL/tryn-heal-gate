@@ -19,7 +19,7 @@ import sys as _sys
 _sys.path.insert(0, "agents/gate")
 _sys.path.insert(0, "agents")
 
-from services import notifier  # noqa: E402
+from gate.services import notifier  # noqa: E402
 
 
 def test_send_slack_posts_block_kit_payload(monkeypatch):

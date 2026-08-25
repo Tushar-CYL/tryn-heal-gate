@@ -6,9 +6,9 @@ import time
 
 from fastapi import APIRouter, HTTPException
 
-from graph import DependencyGraph, load_from_cache
-from schemas import ComponentGraphView, DependencyGraph as DGSchema, GraphEdge, GraphNode
-from services import postgres as _pg
+from heal.graph import DependencyGraph, load_from_cache
+from heal.schemas import ComponentGraphView, DependencyGraph as DGSchema, GraphEdge, GraphNode
+from heal.services import postgres as _pg
 
 
 router = APIRouter(tags=["graph"])

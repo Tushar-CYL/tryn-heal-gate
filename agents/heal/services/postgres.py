@@ -18,7 +18,7 @@ import psycopg2
 import psycopg2.extras
 import psycopg2.pool
 
-from config import SETTINGS
+from heal.config import SETTINGS
 
 
 log = logging.getLogger("heal.postgres")

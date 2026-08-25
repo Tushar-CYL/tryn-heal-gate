@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from graph import DependencyGraph, load_from_cache, save_to_cache
+from heal.graph import DependencyGraph, load_from_cache, save_to_cache
 
 
 @pytest.fixture

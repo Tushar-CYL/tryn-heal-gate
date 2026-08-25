@@ -16,9 +16,9 @@ import time
 import uuid
 
 import pytest
-from confluent_kafka import Consumer, TopicPartition
+from confluent_kafka import Consumer, KafkaException, TopicPartition
 
-from agents.gate.config import SETTINGS
+from gate.config import SETTINGS
 from gate.fabric import publisher as gate_publisher
 
 
@@ -45,7 +45,16 @@ def _consume_one(topic: str, request_id: str, timeout: float = 10.0) -> dict | N
         consumer.assign([tp])
         low, high = consumer.get_watermark_offsets(tp, timeout=5.0)
         start = max(low, high - 100)
-        consumer.seek(TopicPartition(topic, 0, start))
+        # Tolerate the librdkafka assignment race: a seek issued before the
+        # background assignment settles raises _STATE ("Erroneous state").
+        # Poll briefly between attempts, then re-seek.
+        seek_tp = TopicPartition(topic, 0, start)
+        for _ in range(15):
+            try:
+                consumer.seek(seek_tp)
+                break
+            except KafkaException:
+                consumer.poll(0.2)
         deadline = time.time() + timeout
         while time.time() < deadline:
             msg = consumer.poll(1.0)
@@ -124,7 +133,7 @@ def test_publish_causal_signal_lands_on_causal_topic():
 
 def test_publish_causal_signal_from_heal_lands_on_causal_topic():
     """Heal publishes a security_investigation causal signal."""
-    from agents.heal.fabric import publisher as heal_publisher
+    from heal.fabric import publisher as heal_publisher
     sid = f"heal-sig-{uuid.uuid4()}"
     returned_id = heal_publisher.publish_causal_signal(
         signal_type="security_investigation",

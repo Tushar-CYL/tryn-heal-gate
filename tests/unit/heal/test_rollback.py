@@ -12,8 +12,8 @@ import uuid
 
 import pytest
 
-from agent import invoke as graph_invoke
-from services import postgres
+from heal.agent import invoke as graph_invoke
+from heal.services import postgres
 
 
 @pytest.mark.usefixtures("cleanup_component", "cleanup_healing_records", "cleanup_queue")
@@ -21,7 +21,7 @@ def test_rollback_on_health_timeout(
     cleanup_component, cleanup_healing_records, cleanup_queue, monkeypatch,
 ):
     # Force _check_health to time out by pointing to a black-hole port.
-    from agent import _check_health, SETTINGS
+    from heal.agent import _check_health, SETTINGS
     comp_id = f"c-{uuid.uuid4().hex[:8]}"
     cleanup_component.append(comp_id)
     postgres.upsert_component(

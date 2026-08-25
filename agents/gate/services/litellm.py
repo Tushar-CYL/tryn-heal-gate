@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from config import SETTINGS
+from gate.config import SETTINGS
 
 
 log = logging.getLogger("gate.litellm")

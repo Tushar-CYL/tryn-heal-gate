@@ -15,11 +15,11 @@ from unittest.mock import patch
 
 import pytest
 
-from agent import node_rca
+from heal.agent import node_rca
 
 
 def test_heuristic_classify_known_categories():
-    from agent import _classify_failure
+    from heal.agent import _classify_failure
     assert _classify_failure("Connection refused to upstream", "") == "dependency_failure"
     assert _classify_failure("out of memory", "OOMError") == "resource_exhaustion"
     assert _classify_failure("NullPointerException in worker", "") == "code_regression"
@@ -45,9 +45,9 @@ def test_rca_promotes_remembered_fix_to_front():
             },
         })(),
     ]
-    with patch("services.elasticsearch_client.search_logs", return_value=[]), \
-         patch("services.qdrant.search_fix_memory", return_value=fake_hits), \
-         patch("services.litellm.ask_rca", return_value={
+    with patch("heal.services.elasticsearch_client.search_logs", return_value=[]), \
+         patch("heal.services.qdrant.search_fix_memory", return_value=fake_hits), \
+         patch("heal.services.litellm.ask_rca", return_value={
              "failure_category": "config_drift", "explanation": "config drifted",
              "fix_candidates": [],
          }):
@@ -72,9 +72,9 @@ def test_rca_works_without_fix_memory():
         # Pre-populate as node_receive_failure would (it calls litellm first).
         "fix_candidates": [{"action": "retry", "target": "c", "params": {}}],
     }
-    with patch("services.elasticsearch_client.search_logs", return_value=[]), \
-         patch("services.qdrant.search_fix_memory", return_value=[]), \
-         patch("services.litellm.ask_rca", return_value={
+    with patch("heal.services.elasticsearch_client.search_logs", return_value=[]), \
+         patch("heal.services.qdrant.search_fix_memory", return_value=[]), \
+         patch("heal.services.litellm.ask_rca", return_value={
              "failure_category": "transient", "explanation": "flake",
              "fix_candidates": [],
          }):

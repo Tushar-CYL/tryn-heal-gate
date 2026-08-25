@@ -17,7 +17,7 @@ from typing import Any, Optional
 
 import httpx
 
-from config import SETTINGS
+from heal.config import SETTINGS
 
 
 log = logging.getLogger("heal.vault")

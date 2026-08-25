@@ -23,7 +23,7 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from services import redis_client
+from heal.services import redis_client
 
 
 log = logging.getLogger("heal.middleware.rate_limit")

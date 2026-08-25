@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from agents.gate.config import SETTINGS
+from gate.config import SETTINGS
 
 from . import signal_state
 
@@ -34,7 +34,7 @@ def apply(signal: dict[str, Any]) -> None:
         # module is still importable on hosts that don't have the
         # prometheus_client library (e.g. locked-down client machines).
         try:
-            from services import metrics as _metrics  # type: ignore
+            from gate.services import metrics as _metrics  # type: ignore
             _metrics.record_signal_applied("security_investigation")
         except Exception:  # noqa: BLE001
             pass

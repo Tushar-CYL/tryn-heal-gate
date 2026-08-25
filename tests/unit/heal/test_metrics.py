@@ -6,10 +6,10 @@ Verifies that:
   * The custom Heal metrics series are registered (Counter/Histogram/Gauge).
   * Helpers in services/metrics.py bump the right series.
 
-The conftest in tests/unit/heal/ adds an autouse fixture that pins
-sys.path to heal's directory and purges any cached modules that came
-from gate's directory. The ``heal_metrics`` and ``heal_app`` fixtures
-defined here just import the modules under the right path.
+Imports are package-qualified (``heal.services.metrics``, ``heal.main``) and
+``agents/`` is on sys.path via pytest.ini (pythonpath=agents), so gate and
+heal never collide on bare module names. The fixtures below just import the
+modules directly.
 """
 
 from __future__ import annotations
@@ -21,8 +21,7 @@ from fastapi.testclient import TestClient
 @pytest.fixture
 def heal_metrics():
     """Yield heal's services.metrics module."""
-    _pin_heal_path()
-    from services import metrics  # noqa: F401  -- heal's services package
+    from heal.services import metrics  # noqa: F401  -- heal's services package
 
     return metrics
 
@@ -30,27 +29,9 @@ def heal_metrics():
 @pytest.fixture
 def heal_app():
     """Yield heal's FastAPI app."""
-    _pin_heal_path()
-    from main import app  # noqa: F401  -- heal's main
+    from heal.main import app  # noqa: F401  -- heal's main
 
     return app
-
-
-def _pin_heal_path() -> None:
-    """Make heal's directory win bare-name imports for THIS test."""
-    import sys
-    from pathlib import Path
-
-    HEAL_DIR = str((Path(__file__).resolve().parents[3] / "agents" / "heal"))
-    GATE_DIR = str((Path(__file__).resolve().parents[3] / "agents" / "gate"))
-    for mod in list(sys.modules):
-        mod_obj = sys.modules.get(mod)
-        mod_file = getattr(mod_obj, "__file__", None) or ""
-        if mod_file.startswith(GATE_DIR):
-            sys.modules.pop(mod, None)
-    while HEAL_DIR in sys.path:
-        sys.path.remove(HEAL_DIR)
-    sys.path.insert(0, HEAL_DIR)
 
 
 def test_metrics_endpoint_returns_prometheus_text(heal_app):

@@ -25,6 +25,24 @@ PG_DB = os.environ.get("PG_DB", "tryndb")
 ROLE_NAME = "tryn_audit_role_test"
 
 
+def _drop_role_clean(cur) -> None:
+    """Drop ROLE_NAME robustly.
+
+    A bare ``DROP ROLE`` fails when the role still holds grants
+    (``DependentObjectsStillExist``). ``DROP OWNED BY`` first strips every
+    privilege the role owns in this database, so the subsequent ``DROP ROLE``
+    always succeeds. Guarded by an existence check because ``DROP OWNED BY``
+    errors when the role doesn't exist.
+    """
+    cur.execute(
+        "DO $$ BEGIN "
+        f"IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{ROLE_NAME}') THEN "
+        f"  DROP OWNED BY {ROLE_NAME}; "
+        "END IF; END $$;"
+    )
+    cur.execute(f"DROP ROLE IF EXISTS {ROLE_NAME}")
+
+
 @pytest.fixture
 def audit_role(postgres_host_env):
     """Create a role with INSERT only on gate_audit_log, plus the
@@ -40,7 +58,7 @@ def audit_role(postgres_host_env):
     conn.autocommit = True
     cur = conn.cursor()
     # Idempotent: drop if exists from a prior failed test, then create.
-    cur.execute(f"DROP ROLE IF EXISTS {ROLE_NAME}")
+    _drop_role_clean(cur)
     cur.execute(f"CREATE ROLE {ROLE_NAME} LOGIN PASSWORD '{ROLE_NAME}_pw'")
     # INSERT + SELECT, NO UPDATE/DELETE.
     cur.execute(f"GRANT USAGE ON SCHEMA public TO {ROLE_NAME}")
@@ -59,7 +77,7 @@ def audit_role(postgres_host_env):
     )
     conn.autocommit = True
     cur = conn.cursor()
-    cur.execute(f"DROP ROLE IF EXISTS {ROLE_NAME}")
+    _drop_role_clean(cur)
     cur.close()
     conn.close()
 

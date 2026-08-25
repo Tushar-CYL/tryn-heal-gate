@@ -51,8 +51,14 @@ printf "[3/4] tryn resetpassword ...\n"
 # Reset Grafana to a known password; the test then verifies the new
 # password works. We do this inside the grafana container so curl -k
 # succeeds against the self-signed dev cert.
+#
+# The reset flow verifies the caller's email against ~/.tryn/config.yml,
+# so pull the configured admin email and pass it (plus the target service)
+# non-interactively; only the new password + confirmation come over stdin.
 NEW_PW="e2e-test-password-$(date +%s)"
-echo -e "1\n${NEW_PW}\n${NEW_PW}\n" | tryn resetpassword >/dev/null 2>&1 \
+ADMIN_EMAIL="$(python -c "import yaml,os;p=os.path.expanduser('~/.tryn/config.yml');print((yaml.safe_load(open(p)) or {}).get('admin',{}).get('email','')) if os.path.exists(p) else print('')" 2>/dev/null)"
+printf '%s\n%s\n' "${NEW_PW}" "${NEW_PW}" \
+  | tryn resetpassword --email "${ADMIN_EMAIL}" --service grafana >/dev/null 2>&1 \
   || fail "tryn resetpassword failed"
 
 # Verify Grafana accepts the new password.

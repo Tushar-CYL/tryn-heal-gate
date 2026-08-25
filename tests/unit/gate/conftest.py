@@ -24,14 +24,15 @@ memory) BEFORE importing anything from ``agents.gate``, because
 from __future__ import annotations
 
 import os
-import sys
 import uuid
-from pathlib import Path
 
 import pytest
 
 
-# Host-side endpoints (mirror the docker-compose host port mappings).
+# Host-side endpoints (mirror the docker-compose host port mappings). Set before
+# importing anything from `gate` (Settings is frozen at import time). `agents/`
+# is put on sys.path by pytest.ini (pythonpath=agents), so `gate` imports as a
+# package — no per-suite sys.path surgery needed anymore.
 HOST_ENV = {
     "PG_HOST": "127.0.0.1",
     "REDIS_HOST": "127.0.0.1",
@@ -46,15 +47,6 @@ HOST_ENV = {
 }
 for _k, _v in HOST_ENV.items():
     os.environ.setdefault(_k, _v)
-
-
-HERE = Path(__file__).resolve().parent
-REPO_ROOT = HERE.parents[2]
-AGENTS_DIR = REPO_ROOT / "agents"
-GATE_DIR = REPO_ROOT / "agents" / "gate"
-for p in (GATE_DIR, AGENTS_DIR):
-    if str(p) not in sys.path:
-        sys.path.append(str(p))
 
 
 @pytest.fixture

@@ -1,49 +1,79 @@
-FROM python:3.12-slim
+# =============================================================================
+# Tryn-Heal — Phase 3 service image (Production Hardened)
+# LangGraph healing agent with 8-stage graph, observer, fabric integration.
+# Multi-stage build for minimal attack surface.
+# =============================================================================
 
-ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+# ---- Build stage ------------------------------------------------------------
+FROM python:3.12-slim AS builder
 
-# System deps for psycopg2-binary (libpq) and onnxruntime (libgomp).
+# Install build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libpq5 libgomp1 ca-certificates \
+        build-essential \
+        curl \
+        libpq-dev \
+        libgomp1 \
+        pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Build context is the repo root (see infra/docker-compose.yml).
-# We COPY agents/heal/* into /app/agents/heal/ so the absolute imports
-# `from agents.heal.X` (used by the fabric publishers/consumers and the
-# tests) resolve correctly. The bare-name imports inside heal's source
-# (``from config import SETTINGS``, ``from gate.embedding import encode``,
-# etc.) are resolved by also putting /app/agents/heal on PYTHONPATH, which
-# mirrors how the test conftest runs heal on the host.
+# Copy requirements first for better cache
 COPY agents/heal/requirements.txt /app/requirements.txt
-RUN pip install -r /app/requirements.txt
-# Copy the whole agents/ tree first so agents/__init__.py and the
-# per-agent __init__.py files land at /app/agents/{gate,heal}/ — that
-# makes `agents.heal.X` importable as a real package inside the image.
-# The Phase 8 fabric files use absolute imports `from agents.heal.config
-# import SETTINGS` so they can survive Docker's top-level `fabric`
-# loading pattern.
-COPY agents /app/agents
-# Embed the Gate modules Heal reuses (config + embedding encoder) under
-# /app/agents/heal/gate/ so the existing `from gate.X import ...` style
-# imports inside agents/heal/agent.py resolve cleanly.
-COPY agents/gate/config.py /app/agents/heal/gate/config.py
-COPY agents/gate/embedding /app/agents/heal/gate/embedding
 
-ENV PYTHONPATH=/app:/app/agents/heal:/app/agents
+# Install Python deps to /app/.venv (virtual env)
+RUN python -m venv /app/.venv \
+    && /app/.venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /app/.venv/bin/pip install --no-cache-dir -r /app/requirements.txt
+
+# Copy source code. The full agents/ tree (including agents/gate) ships, so
+# Heal's cross-agent `from gate.embedding import ...` resolves against the
+# real gate package on PYTHONPATH — no shim copy needed.
+COPY agents /app/agents
+
+
+# ---- Runtime stage ----------------------------------------------------------
+FROM python:3.12-slim AS runtime
+
+# System deps for psycopg2-binary (libpq) and onnxruntime (libgomp).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libpq5 \
+        libgomp1 \
+        ca-certificates \
+        curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean
+
+# Create non-root user
+RUN groupadd -r tryn && useradd -r -g tryn -d /app -s /sbin/nologin tryn
+
+WORKDIR /app
+
+# Copy virtual env from builder
+COPY --from=builder /app/.venv /app/.venv
+
+# Copy source code from builder
+COPY --from=builder /app/agents /app/agents
+
+# Set PATH to use venv
+ENV PATH="/app/.venv/bin:$PATH"
+ENV PYTHONPATH=/app/agents
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+
+# Drop privileges
+USER tryn
 
 EXPOSE 8001
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+# Healthcheck — uses /heal/health endpoint
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=30s \
     CMD python -c "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8001/heal/health',timeout=3); exit(0 if r.status==200 else 1)"
 
-# Run uvicorn from /app/agents/heal so the entrypoint module name is
-# just `main` (matching the bare-name import style used throughout
-# agents/heal/), not `agents.heal.main` which would require heal to be
-# fully importable as a package and break the flat layout.
-WORKDIR /app/agents/heal
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001"]
+# Run from /app/agents (on PYTHONPATH) so `heal` is a proper package and the
+# entrypoint is `heal.main:app`. Imports are package-qualified
+# (`from heal.services import ...`, cross-agent `from gate.embedding ...`).
+WORKDIR /app/agents
+# Single worker: the observer + fabric consumer run as background threads in
+# the FastAPI startup event and assume one process. --log-level matches gate.
+CMD ["uvicorn", "heal.main:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1", "--log-level", "info"]

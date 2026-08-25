@@ -41,7 +41,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Request, status
 
-from services import redis_client
+from gate.services import redis_client
 
 
 log = logging.getLogger("gate.routers.slack")
@@ -145,7 +145,7 @@ async def slack_action(request: Request) -> dict[str, Any]:
     # Look up the approval session and finalize. We import the existing
     # _finalize() helper from approvals.py to keep audit/persistence
     # behavior identical.
-    from routers.approvals import _finalize
+    from gate.routers.approvals import _finalize
 
     session = redis_client.read_approval_session(request_id)
     if session is None:

@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 
-from config import SETTINGS
+from gate.config import SETTINGS
 from gate.services import redis_client
 
 
@@ -29,10 +29,12 @@ def test_single_agent_no_collusion(cleanup_redis):
 def test_multi_agent_different_types_flags(cleanup_redis):
     a1 = str(uuid.uuid4())
     a2 = str(uuid.uuid4())
-    redis_client.record_access(a1, "financial_data", "read", "high_sensitivity")
-    redis_client.record_access(a2, "user_pii", "read", "high_sensitivity")
+    # Two agents each grab a different sensitive data_type — combined they
+    # reconstruct a sensitive record (master-doc §337), so this must flag.
+    redis_client.record_access(a1, "financial_data", "read", "financial")
+    redis_client.record_access(a2, "user_pii", "read", "pii")
     flag, evidence = redis_client.has_collusion_pattern(
-        [a1, a2], {"high_sensitivity"}, SETTINGS.collusion_window_minutes
+        [a1, a2], {"financial", "pii"}, SETTINGS.collusion_window_minutes
     )
     assert flag is True
     assert len(evidence) >= 2

@@ -40,7 +40,7 @@ from typing import Any, Iterable, Optional
 
 import httpx
 
-from services.approval_tokens import build_approval_url, is_configured as tokens_configured
+from gate.services.approval_tokens import build_approval_url, is_configured as tokens_configured
 
 
 log = logging.getLogger("gate.notifier")

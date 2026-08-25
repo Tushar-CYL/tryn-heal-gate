@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from config import SETTINGS
+from gate.config import SETTINGS
 
 
 # Use a fixed seed so the hash encoder is stable across runs.

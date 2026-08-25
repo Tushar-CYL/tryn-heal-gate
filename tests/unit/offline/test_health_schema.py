@@ -6,40 +6,20 @@ Unit tests for Phase 6 — ``litellm.health_check()`` returns the new
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 
-_GATE_DIR = Path(__file__).resolve().parents[3] / "agents" / "gate"
-
-
 @pytest.fixture
 def gate_litellm():
-    """Yield gate's litellm module, re-resolved against gate's directory."""
-    gate_dir_str = str(_GATE_DIR)
-    heal_dir_str = str(_GATE_DIR.parent / "heal")
-    # Drop any cached modules from a sibling gate/heal test.
-    for mod in list(sys.modules):
-        mod_obj = sys.modules.get(mod)
-        mod_file = getattr(mod_obj, "__file__", None) or ""
-        if (
-            mod_file.startswith(heal_dir_str)
-            or mod == "main"
-            or mod.startswith("routers.")
-            or mod == "services"
-            or mod.startswith("services.")
-            or mod.startswith("gate.")
-            or mod.startswith("heal.")
-        ):
-            sys.modules.pop(mod, None)
-    # Pin GATE_DIR at sys.path[0]
-    while gate_dir_str in sys.path:
-        sys.path.remove(gate_dir_str)
-    sys.path.insert(0, gate_dir_str)
-    import services.litellm as m  # noqa: E402
+    """Yield gate's litellm module.
+
+    Package-qualified import — ``agents/`` is on sys.path via pytest.ini
+    (pythonpath=agents), so ``gate.services.litellm`` resolves without any
+    sys.path/sys.modules surgery (which used to corrupt cross-suite state).
+    """
+    from gate.services import litellm as m  # noqa: F401
 
     return m
 

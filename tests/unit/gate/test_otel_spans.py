@@ -12,7 +12,7 @@ import uuid
 
 import pytest
 
-from embedding import encode
+from gate.embedding import encode
 from gate import observability
 from gate.agent import invoke as graph_invoke
 from gate.services import postgres, qdrant

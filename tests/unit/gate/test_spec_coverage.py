@@ -25,8 +25,8 @@ import uuid
 
 import pytest
 
-from config import SETTINGS
-from embedding import cosine, encode
+from gate.config import SETTINGS
+from gate.embedding import cosine, encode
 from gate.agent import _compute_risk_score, _score_to_decision
 from gate.services import postgres, qdrant, redis_client
 

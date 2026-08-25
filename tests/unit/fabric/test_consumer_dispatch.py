@@ -29,7 +29,7 @@ def _reset_state():
 
 def test_security_investigation_applies_uplift_to_resource():
     """Apply: signal_state.set_uplift writes +uplift for the resource."""
-    from agents.gate.config import SETTINGS
+    from gate.config import SETTINGS
     resource = f"res-{uuid.uuid4().hex[:6]}"
     signal = {
         "signal_id": str(uuid.uuid4()),
@@ -66,7 +66,7 @@ def test_security_investigation_revert_clears_uplift():
 
 def test_effective_threshold_applies_uplift_and_caps_at_one():
     """signal_state.effective_threshold raises the base and caps at 1.0."""
-    from agents.gate.config import SETTINGS
+    from gate.config import SETTINGS
     resource = f"res-{uuid.uuid4().hex[:6]}"
     base = 0.5
     uplift = SETTINGS.gate_threshold_uplift
@@ -111,8 +111,8 @@ def test_signal_state_register_and_active():
 
 def test_heal_elevated_scrutiny_writes_to_observer_overrides():
     """Heal's apply handler writes into observer.component_interval_overrides."""
-    from agents.heal.fabric import signal_handlers as heal_handlers
-    from observer import get_observer
+    from heal.fabric import signal_handlers as heal_handlers
+    from heal.observer import get_observer
     observer = get_observer()
     # Pre-clean.
     observer.component_interval_overrides.pop("comp-test", None)

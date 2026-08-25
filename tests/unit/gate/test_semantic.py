@@ -11,10 +11,23 @@ import uuid
 
 import pytest
 
-from embedding import encode
+from gate.embedding import encode
+from gate.embedding.encoder import get_encoder
 from gate.services import qdrant
 
 
+# Semantic *similarity between different wordings* only holds with the real
+# BAAI/bge-m3 model. The offline hash-encoder fallback is deterministic but
+# gives near-orthogonal vectors for distinct strings by design, so this
+# assertion can only be validated when the ONNX model is present (it is baked
+# into the service image at build time). Skip cleanly otherwise.
+_requires_real_model = pytest.mark.skipif(
+    not get_encoder().using_onnx,
+    reason="semantic similarity requires the real ONNX embedding model (hash fallback active)",
+)
+
+
+@_requires_real_model
 @pytest.mark.usefixtures("cleanup_agent")
 def test_matching_text_has_low_score(cleanup_agent):
     aid = str(uuid.uuid4())

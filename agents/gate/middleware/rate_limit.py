@@ -28,7 +28,7 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from services import redis_client
+from gate.services import redis_client
 
 
 log = logging.getLogger("gate.middleware.rate_limit")

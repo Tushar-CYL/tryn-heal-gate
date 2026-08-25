@@ -15,7 +15,7 @@ import numpy as np
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
-from config import SETTINGS
+from heal.config import SETTINGS
 
 
 log = logging.getLogger("heal.qdrant")
@@ -69,12 +69,12 @@ def upsert_fix_memory(vector: np.ndarray, payload: dict[str, Any], point_id: Opt
 
 def search_fix_memory(vector: np.ndarray, limit: int = 5) -> list[Any]:
     """Return the top-k similar past fixes for the supplied failure signature."""
-    return get_client().search(
+    return get_client().query_points(
         collection_name="fix_memory",
-        query_vector=vector.tolist(),
+        query=vector.tolist(),
         limit=limit,
         with_payload=True,
-    )
+    ).points
 
 
 def delete_fix_memory(point_id: str) -> None:

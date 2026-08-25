@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 import redis
 
-from config import SETTINGS
+from heal.config import SETTINGS
 
 
 log = logging.getLogger("heal.redis")

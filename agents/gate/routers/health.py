@@ -10,9 +10,9 @@ import logging
 
 from fastapi import APIRouter
 
-from schemas import HealthResponse
-from services import opa, postgres, qdrant, redis_client
-from services import litellm as litellm_service
+from gate.schemas import HealthResponse
+from gate.services import opa, postgres, qdrant, redis_client
+from gate.services import litellm as litellm_service
 
 
 log = logging.getLogger("gate.routers.health")

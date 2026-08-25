@@ -5,9 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from embedding import encode
-from schemas import FixMemoryHit, FixMemorySearchResponse
-from services import qdrant
+from heal.embedding import encode
+from heal.schemas import FixMemoryHit, FixMemorySearchResponse
+from heal.services import qdrant
 
 
 router = APIRouter(tags=["memory"])

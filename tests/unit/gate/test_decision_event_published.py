@@ -13,9 +13,9 @@ import time
 import uuid
 
 import pytest
-from confluent_kafka import Consumer, TopicPartition
+from confluent_kafka import Consumer, KafkaException, TopicPartition
 
-from config import SETTINGS
+from gate.config import SETTINGS
 from gate.fabric import publisher
 
 
@@ -57,7 +57,17 @@ def test_publish_decision_lands_on_topic():
         # Get current high watermark and read backwards from there.
         low, high = consumer.get_watermark_offsets(tp, timeout=5.0)
         start = max(low, high - 50)
-        consumer.seek(TopicPartition(SETTINGS.redpanda_topic_decisions, 0, start))
+        # Tolerate the librdkafka assignment race: a seek issued before the
+        # background assignment settles raises _STATE ("Erroneous state").
+        # This surfaces under load (full-suite runs). Poll briefly between
+        # attempts, then re-seek.
+        seek_tp = TopicPartition(SETTINGS.redpanda_topic_decisions, 0, start)
+        for _ in range(15):
+            try:
+                consumer.seek(seek_tp)
+                break
+            except KafkaException:
+                consumer.poll(0.2)
 
         deadline = time.time() + 15.0
         seen = False

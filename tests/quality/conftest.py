@@ -37,7 +37,7 @@ ELASTICSEARCH_URL = os.environ.get("ELASTICSEARCH_URL", "http://127.0.0.1:9200")
 
 OPA_URL = os.environ.get("OPA_URL", "http://127.0.0.1:8181")
 
-REDPANDA_BROKER = os.environ.get("REDPANDA_BROKER", "127.0.0.1:9093")
+REDPANDA_BROKER = os.environ.get("REDPANDA_BROKER", "127.0.0.1:9092")
 
 
 # ---------------------------------------------------------------------------

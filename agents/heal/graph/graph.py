@@ -23,7 +23,7 @@ from typing import Any, Iterable, Optional
 
 import networkx as nx
 
-from config import SETTINGS
+from heal.config import SETTINGS
 
 
 class DependencyGraph:
@@ -183,7 +183,7 @@ def load_from_cache() -> Optional[DependencyGraph]:
     is slow or down — the agent can rebuild from PG snapshots or from a fresh
     observer tick instead.
     """
-    from services import redis_client as r
+    from heal.services import redis_client as r
 
     try:
         raw = r.graph_cache_get()
@@ -199,7 +199,7 @@ def load_from_cache() -> Optional[DependencyGraph]:
 
 def save_to_cache(graph: DependencyGraph) -> None:
     """Write the graph to Redis with the configured TTL. Best-effort."""
-    from services import redis_client as r
+    from heal.services import redis_client as r
 
     try:
         r.graph_cache_put(graph.to_dict())

@@ -9,8 +9,8 @@ import uuid
 
 import pytest
 
-from agent import node_simulate, simulate_fix
-from graph import DependencyGraph, save_to_cache
+from heal.agent import node_simulate, simulate_fix
+from heal.graph import DependencyGraph, save_to_cache
 
 
 def test_simulate_accepts_fix_with_no_downstream():
@@ -40,7 +40,7 @@ def test_simulate_fails_when_downstream_schema_requires_missing_field():
     g.add_edge("x", "y", ts=time.time())
     save_to_cache(g)
     # Stub PG so the downstream schema for 'y' is the required-field schema.
-    from services import postgres as _pg
+    from heal.services import postgres as _pg
 
     def fake_get_component(cid):
         if cid == "y":
@@ -59,7 +59,7 @@ def test_simulate_node_picks_first_passing_candidate():
     g = DependencyGraph()
     g.add_edge("lone", "downstream", ts=time.time())
     save_to_cache(g)
-    from services import postgres as _pg
+    from heal.services import postgres as _pg
 
     def fake_get_component(cid):
         if cid == "downstream":

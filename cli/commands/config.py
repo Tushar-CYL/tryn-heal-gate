@@ -1,8 +1,12 @@
-"""tryn config — read/write the .env file.
+"""tryn config — re-run the configuration wizard (or show/patch raw values).
 
-Spec §13.4. The CLI surfaces the current `.env` and lets the user change
-a single key via ``tryn config set KEY=VALUE``. We deliberately do not
-write inside the compose file — overrides belong in `.env`.
+Spec §13.4. The default action re-runs the interactive setup wizard so the
+operator can change the admin identity, LLM provider/model, notifications,
+or deployment mode — the same flow as first-run ``tryn start``, with the
+current answers pre-filled. Advanced escape hatches:
+
+  * ``tryn config --show``          print the saved config.yml + .env keys.
+  * ``tryn config --set KEY=VALUE`` patch a single .env value (repeatable).
 """
 
 from __future__ import annotations
@@ -11,69 +15,77 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from cli.commands import wizard
 from cli.utils import docker as docker_utils
+from cli.utils import tryn_config as cfg
 
 console = Console()
 
 
 def register(app: typer.Typer) -> None:
-    @app.command(name="config", help="Read or update .env entries.")
+    @app.command(name="config", help="Re-run the setup wizard (or --show / --set KEY=VALUE).")
     def config(
         set_value: list[str] = typer.Option(
-            None,
-            "--set",
-            "-s",
-            help="Set KEY=VALUE (repeatable).",
+            None, "--set", "-s", help="Set KEY=VALUE in .env (repeatable). Skips the wizard."
         ),
-        show: bool = typer.Option(True, "--show/--no-show", help="Print the current .env contents."),
+        show: bool = typer.Option(
+            False, "--show", help="Print the current config.yml + .env instead of editing."
+        ),
     ) -> None:
-        env_path = docker_utils.repo_root() / ".env"
-        if set_value:
-            _apply_updates(env_path, set_value)
         if show:
-            _print_env(env_path)
+            _print_config()
+            return
+        if set_value:
+            _apply_updates(set_value)
+            return
+        # Default: re-run the wizard.
+        wizard.run_wizard(reconfigure=True)
+        console.print(
+            "[green]Configuration updated.[/green]  Apply it with "
+            "[bold]tryn restart[/bold] (or [bold]tryn start[/bold] if the stack is down)."
+        )
 
 
-def _apply_updates(env_path, pairs: list[str]) -> None:
-    """Update or append each KEY=VALUE in the .env file."""
-    if not env_path.exists():
-        env_path.write_text("", encoding="utf-8")
-    existing = env_path.read_text(encoding="utf-8").splitlines()
-    keys_to_set = {}
+def _apply_updates(pairs: list[str]) -> None:
+    updates: dict[str, str] = {}
     for pair in pairs:
         if "=" not in pair:
             console.print(f"[red]Bad KEY=VALUE: {pair!r}[/red]")
             raise typer.Exit(code=1)
         k, v = pair.split("=", 1)
-        keys_to_set[k.strip()] = v
-    new_lines = []
-    seen = set()
-    for line in existing:
-        if "=" in line and not line.strip().startswith("#"):
-            key = line.split("=", 1)[0].strip()
-            if key in keys_to_set:
-                new_lines.append(f"{key}={keys_to_set[key]}")
-                seen.add(key)
-                continue
-        new_lines.append(line)
-    for k, v in keys_to_set.items():
-        if k not in seen:
-            new_lines.append(f"{k}={v}")
-    env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
-    console.print(f"[green]Updated {env_path}[/green] ({len(keys_to_set)} keys)")
+        updates[k.strip()] = v
+    cfg.set_env(updates)
+    console.print(f"[green]Updated {cfg.env_path()}[/green] ({len(updates)} keys)")
 
 
-def _print_env(env_path) -> None:
-    if not env_path.exists():
-        console.print(f"[yellow]{env_path} does not exist. Run `tryn install` first.[/yellow]")
+def _print_config() -> None:
+    conf = cfg.load_config()
+    if conf:
+        table = Table(title=f"{cfg.config_path()}", show_lines=False)
+        table.add_column("Setting", style="cyan")
+        table.add_column("Value", style="dim")
+        table.add_row("admin.email", str(conf.get("admin", {}).get("email", "")))
+        table.add_row("admin.name", str(conf.get("admin", {}).get("name", "")))
+        table.add_row("platform_name", str(conf.get("platform_name", "")))
+        table.add_row("llm.mode", str(conf.get("llm", {}).get("mode", "")))
+        table.add_row("llm.provider", str(conf.get("llm", {}).get("provider", "")))
+        table.add_row("llm.model", str(conf.get("llm", {}).get("model", "")))
+        table.add_row("notifications.slack", str(conf.get("notifications", {}).get("slack_enabled", "")))
+        table.add_row("notifications.email", str(conf.get("notifications", {}).get("email_enabled", "")))
+        table.add_row("deployment", str(conf.get("deployment", "")))
+        console.print(table)
+    else:
+        console.print("[yellow]No config.yml yet — run `tryn start` or `tryn config`.[/yellow]")
+
+    env = docker_utils.load_env_file(cfg.env_path())
+    if not env:
         return
-    data = docker_utils.load_env_file(env_path)
-    if not data:
-        console.print(f"[dim]{env_path} is empty.[/dim]")
-        return
-    table = Table(title=f"{env_path}", show_lines=False)
-    table.add_column("Key", style="cyan")
-    table.add_column("Value", style="dim")
-    for k, v in sorted(data.items()):
-        table.add_row(k, v)
-    console.print(table)
+    # Show .env keys but mask anything secret-looking.
+    env_table = Table(title=f"{cfg.env_path()}", show_lines=False)
+    env_table.add_column("Key", style="cyan")
+    env_table.add_column("Value", style="dim")
+    for k, v in sorted(env.items()):
+        if any(t in k for t in ("PASSWORD", "SECRET", "KEY", "TOKEN")) and v:
+            v = v[:4] + "••••" if len(v) > 4 else "••••"
+        env_table.add_row(k, v)
+    console.print(env_table)

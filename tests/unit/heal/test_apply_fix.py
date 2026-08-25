@@ -14,7 +14,7 @@ import uuid
 
 import pytest
 
-from agent import node_apply_fix
+from heal.agent import node_apply_fix
 
 
 def test_apply_fix_no_health_endpoint_succeeds():

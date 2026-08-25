@@ -9,7 +9,7 @@ import uuid
 import pytest
 
 from gate.services import postgres, qdrant
-from embedding import encode
+from gate.embedding import encode
 
 
 @pytest.mark.usefixtures("cleanup_agent")

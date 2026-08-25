@@ -9,8 +9,8 @@ import uuid
 
 from fastapi import APIRouter, BackgroundTasks
 
-from agent import invoke as graph_invoke
-from schemas import FailureAck, FailureEvent
+from heal.agent import invoke as graph_invoke
+from heal.schemas import FailureAck, FailureEvent
 
 
 log = logging.getLogger("heal.routers.failures")
@@ -40,7 +40,7 @@ def receive_failure(event: FailureEvent, bg: BackgroundTasks) -> FailureAck:
         "metadata": event.metadata,
     }
     # Stash initial state for status lookups BEFORE handing to the background.
-    from services import postgres as _pg
+    from heal.services import postgres as _pg
     _pg.set_status(healing_id, {
         "healing_id": healing_id,
         "component_id": event.component_id,

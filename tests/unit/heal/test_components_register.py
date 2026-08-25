@@ -14,11 +14,11 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from agent import HealState  # noqa: F401  ensures same sys.path state as agent.py
-from main import app
-from routers.components import ComponentRegisterRequest, ComponentRegisterResponse  # noqa: F401
+from heal.agent import HealState  # noqa: F401  ensures same sys.path state as agent.py
+from heal.main import app
+from heal.routers.components import ComponentRegisterRequest, ComponentRegisterResponse  # noqa: F401
 
-from services import postgres as _pg
+from heal.services import postgres as _pg
 
 
 client = TestClient(app)

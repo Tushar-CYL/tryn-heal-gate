@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from schemas import HealingStatus
-from services import postgres as _pg
+from heal.schemas import HealingStatus
+from heal.services import postgres as _pg
 
 
 router = APIRouter(tags=["status"])

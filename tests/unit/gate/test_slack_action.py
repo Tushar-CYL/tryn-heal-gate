@@ -29,9 +29,9 @@ import sys as _sys
 _sys.path.insert(0, "agents/gate")
 _sys.path.insert(0, "agents")
 
-from main import app  # noqa: E402
+from gate.main import app  # noqa: E402
 
-from services import postgres, redis_client  # noqa: E402
+from gate.services import postgres, redis_client  # noqa: E402
 
 client = TestClient(app)
 

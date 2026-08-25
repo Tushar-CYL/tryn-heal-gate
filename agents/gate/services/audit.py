@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-from services import postgres
+from gate.services import postgres
 
 log = logging.getLogger("gate.audit")
 

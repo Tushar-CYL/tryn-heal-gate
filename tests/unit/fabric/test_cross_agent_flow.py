@@ -15,8 +15,8 @@ import uuid
 
 import pytest
 
-from agents.gate.fabric import publisher as gate_publisher
-from agents.heal.fabric import consumer_loop as heal_loop_module
+from gate.fabric import publisher as gate_publisher
+from heal.fabric import consumer_loop as heal_loop_module
 
 
 pytestmark = pytest.mark.needs_broker
@@ -38,8 +38,8 @@ def heal_loop():
 
 def test_gate_publish_heal_observes_via_consumer_loop(heal_loop):
     """Gate publishes elevated_scrutiny → Heal's loop picks it up → observer override set."""
-    from agents.heal.fabric import signal_state as heal_signal_state
-    from observer import get_observer
+    from heal.fabric import signal_state as heal_signal_state
+    from heal.observer import get_observer
 
     observer = get_observer()
     observer.component_interval_overrides.pop("comp-flow-1", None)
@@ -69,7 +69,7 @@ def test_gate_publish_heal_observes_via_consumer_loop(heal_loop):
     assert any(s.get("signal_id") == sid for s in heal_signal_state.active())
 
     # Cleanup: revert + unregister.
-    from agents.heal.fabric import signal_handlers as heal_handlers
+    from heal.fabric import signal_handlers as heal_handlers
     heal_handlers.revert({
         "signal_id": sid,
         "signal_type": "elevated_scrutiny",

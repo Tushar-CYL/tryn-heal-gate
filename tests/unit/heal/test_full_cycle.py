@@ -15,9 +15,9 @@ import uuid
 
 import pytest
 
-from agent import invoke as graph_invoke
-from graph import DependencyGraph, save_to_cache
-from services import postgres, qdrant
+from heal.agent import invoke as graph_invoke
+from heal.graph import DependencyGraph, save_to_cache
+from heal.services import postgres, qdrant
 
 
 @pytest.mark.usefixtures("cleanup_component", "cleanup_healing_records", "cleanup_queue")
@@ -62,7 +62,7 @@ def test_full_healing_cycle_writes_record_and_memory(
     # Stub LiteLLM so we don't depend on a live provider returning a fix
     # candidate. Without this, the dev LiteLLM returns 500 and the
     # heuristic fallback leaves fix_candidates empty → simulate escalates.
-    with patch("services.litellm.ask_rca", return_value={
+    with patch("heal.services.litellm.ask_rca", return_value={
         "failure_category": "config_drift",
         "explanation": "test fixture",
         "fix_candidates": [{"action": "restart", "target": failed, "params": {}}],

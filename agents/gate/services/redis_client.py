@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 import redis
 
-from config import SETTINGS
+from gate.config import SETTINGS
 
 
 log = logging.getLogger("gate.redis")
@@ -95,6 +95,11 @@ def has_collusion_pattern(
     if len(agent_ids) < 2:
         return False, []
     since_ts = time.time() - window_minutes * 60
+    # Per master-doc §337: collusion is when the *combined* accesses of two
+    # or more agents reconstruct a sensitive record — i.e. different agents
+    # each grab a different sensitive data_type (names + addresses + phones)
+    # that together form a profile. The signal is therefore diversity in
+    # data_type across distinct agents, not resource diversity.
     accessed_types: dict[str, set[str]] = {}
     evidence: list[dict[str, Any]] = []
     for aid in agent_ids:
@@ -103,7 +108,7 @@ def has_collusion_pattern(
             if rtype in resource_types:
                 accessed_types.setdefault(aid, set()).add(rtype)
                 evidence.append({"agent_id": aid, **evt})
-    # If at least two agents touched different sensitive resource types
+    # If at least two agents touched different sensitive data types
     # inside the window, that's a collusion flag.
     types_seen: set[str] = set()
     for types in accessed_types.values():

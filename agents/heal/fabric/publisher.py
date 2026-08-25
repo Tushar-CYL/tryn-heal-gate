@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from agents.heal.config import SETTINGS
+from heal.config import SETTINGS
 
 
 log = logging.getLogger("heal.fabric.publisher")

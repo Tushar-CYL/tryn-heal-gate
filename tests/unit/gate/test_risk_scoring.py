@@ -5,7 +5,7 @@ Unit tests for the risk-score → decision mapping (per doc §4.5).
 from __future__ import annotations
 
 from gate.agent import _compute_risk_score, _score_to_decision
-from config import SETTINGS
+from gate.config import SETTINGS
 
 
 def test_low_score_approves():

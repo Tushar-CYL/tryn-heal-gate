@@ -13,7 +13,7 @@ import uuid
 
 import pytest
 
-from embedding import encode
+from gate.embedding import encode
 from gate.services import qdrant
 
 

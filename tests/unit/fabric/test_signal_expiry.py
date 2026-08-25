@@ -103,9 +103,9 @@ def test_expiry_loop_thread_starts_and_stops():
 
 def test_heal_expiry_loop_reverts_observer_override():
     """Heal's expiry loop reverts observer.component_interval_overrides."""
-    from agents.heal.fabric import signal_state as heal_signal_state
-    from agents.heal.fabric import signal_handlers as heal_handlers
-    from observer import get_observer
+    from heal.fabric import signal_state as heal_signal_state
+    from heal.fabric import signal_handlers as heal_handlers
+    from heal.observer import get_observer
 
     observer = get_observer()
     observer.component_interval_overrides.pop("comp-expire", None)

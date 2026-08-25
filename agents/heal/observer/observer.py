@@ -16,9 +16,9 @@ import threading
 import time
 from typing import Optional
 
-from config import SETTINGS
-from graph import DependencyGraph, load_from_cache, save_to_cache
-from services import elasticsearch_client, metrics, postgres
+from heal.config import SETTINGS
+from heal.graph import DependencyGraph, load_from_cache, save_to_cache
+from heal.services import elasticsearch_client, metrics, postgres
 
 
 log = logging.getLogger("heal.observer")

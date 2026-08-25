@@ -11,11 +11,22 @@ import uuid
 
 import pytest
 
-from embedding import encode
+from gate.embedding import encode
+from gate.embedding.encoder import get_encoder
 from gate.agent import invoke as graph_invoke
 from gate.services import postgres, qdrant
 
 
+# This flow only reaches "approve" when the semantic check recognises that the
+# request wording matches the registered purpose. That requires the real
+# BAAI/bge-m3 model — the offline hash-encoder fallback gives near-orthogonal
+# vectors for differently-worded-but-equivalent text, which falsely trips the
+# semantic-divergence flag and drives the decision to block. Skip cleanly when
+# the model is not present (it is baked into the service image at build time).
+@pytest.mark.skipif(
+    not get_encoder().using_onnx,
+    reason="approve flow needs the real ONNX embedding model (hash fallback active)",
+)
 @pytest.mark.usefixtures("cleanup_agent", "cleanup_audit")
 def test_matching_request_approves(cleanup_agent, cleanup_audit):
     aid = str(uuid.uuid4())

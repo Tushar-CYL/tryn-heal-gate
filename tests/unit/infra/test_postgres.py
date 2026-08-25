@@ -157,12 +157,16 @@ def test_status_index_used():
     """
     import uuid as _uuid
     marker = _uuid.uuid4().hex[:8]
-    # Insert enough rows for the planner to prefer index scan (>2000 rows).
+    # Insert enough rows for the planner to prefer an index scan (>2000 rows),
+    # and make the queried value SELECTIVE. A status that matches ~1/3 of rows
+    # is best served by a seq scan (that is the planner behaving correctly), so
+    # querying it would never exercise the index. Make 'active' rare (~1%) so an
+    # index scan is genuinely the cheaper plan and the planner chooses it.
     with _conn() as conn:
         with conn.cursor() as cur:
             args = [
                 (f"idx-status-{marker}-{i}", f"o-{i % 100}@x.com", "p",
-                 f"vec-{marker}-{i}", "active" if i % 3 == 0 else "suspended")
+                 f"vec-{marker}-{i}", "active" if i % 100 == 0 else "suspended")
                 for i in range(3000)
             ]
             psycopg2.extras.execute_batch(
@@ -220,22 +224,30 @@ def test_owner_email_index_used():
         conn.commit()
 
 
-def test_gate_audit_log_fk_constraint():
-    """The gate_audit_log.agent_id FK to agents.id must reject bogus IDs."""
+def test_gate_audit_log_accepts_unregistered_agent():
+    """The gate_audit_log must record decisions for agents NOT in the registry.
+
+    An unknown / unregistered / deregistered agent being blocked is the most
+    security-relevant event to capture, so gate_audit_log.agent_id is
+    intentionally NOT a foreign key to agents.id (migration 004). Inserting a
+    row with an agent_id absent from the agents table must succeed.
+    """
     import uuid
-    bogus_agent_id = str(uuid.uuid4())  # not in agents table
+    unregistered_agent_id = str(uuid.uuid4())  # deliberately not in agents table
     with _conn() as conn:
         with conn.cursor() as cur:
-            with pytest.raises(psycopg2.errors.ForeignKeyViolation):
-                cur.execute(
-                    """
-                    INSERT INTO gate_audit_log
-                        (request_id, agent_id, resource, action, decision, risk_score)
-                    VALUES (%s, %s, 'res', 'read', 'approve', 0.1)
-                    """,
-                    (str(uuid.uuid4()), bogus_agent_id),
-                )
-            conn.rollback()
+            cur.execute(
+                """
+                INSERT INTO gate_audit_log
+                    (request_id, agent_id, resource, action, decision, risk_score)
+                VALUES (%s, %s, 'res', 'read', 'block', 0.9)
+                RETURNING id
+                """,
+                (str(uuid.uuid4()), unregistered_agent_id),
+            )
+            row = cur.fetchone()
+            assert row is not None and row[0] is not None
+        conn.rollback()  # keep the immutable log clean for other tests
 
 
 def test_audit_log_immutability_via_privilege():

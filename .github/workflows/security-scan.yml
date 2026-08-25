@@ -68,15 +68,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Build tryn-gate image
-        run: docker build -t tryn-gate:${{ github.sha }} agents/gate
-
-      - name: Build tryn-heal image
-        run: |
-          docker build -t tryn-heal:${{ github.sha }} \
-            -f agents/heal/Dockerfile .
-
-      - name: Build tryn-gate image
-        run: docker build -t tryn-gate:${{ github.sha }} agents/gate
+        run: docker build -t tryn-gate:${{ github.sha }} -f agents/gate/Dockerfile .
 
       - name: Build tryn-heal image
         run: |

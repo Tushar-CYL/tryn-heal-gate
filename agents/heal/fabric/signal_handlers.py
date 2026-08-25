@@ -16,8 +16,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from agents.heal.config import SETTINGS
-from observer import get_observer
+from heal.config import SETTINGS
+from heal.observer import get_observer
 
 from . import signal_state
 
@@ -33,7 +33,7 @@ def apply(signal: dict[str, Any]) -> None:
         # module is still importable on hosts that don't have the
         # prometheus_client library.
         try:
-            from services import metrics as _metrics  # type: ignore
+            from heal.services import metrics as _metrics  # type: ignore
             _metrics.record_signal_applied("elevated_scrutiny")
         except Exception:  # noqa: BLE001
             pass

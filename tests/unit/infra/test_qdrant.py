@@ -81,9 +81,9 @@ def test_vector_upsert_and_search_roundtrip(client):
     # Search filtered to our marker so leftover vectors from prior runs
     # don't win the nearest-neighbor slot.
     time.sleep(0.5)  # Qdrant indexing is near-realtime
-    hits = client.search(
+    hits = client.query_points(
         collection_name="fix_memory",
-        query_vector=vector,
+        query=vector,
         limit=10,
         query_filter=models.Filter(
             must=[
@@ -93,7 +93,7 @@ def test_vector_upsert_and_search_roundtrip(client):
                 ),
             ],
         ),
-    )
+    ).points
     assert len(hits) == 1, f"expected exactly 1 hit (ours), got {len(hits)}: {hits}"
     assert hits[0].id == point_id
     assert hits[0].score > 0.999, f"expected near-perfect cosine sim, got {hits[0].score}"

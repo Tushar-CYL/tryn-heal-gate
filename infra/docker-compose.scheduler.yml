@@ -23,18 +23,25 @@ services:
       VAULT_CONTAINER: tryn-vault
       POSTGRES_HOST: tryn-postgres
       POSTGRES_PORT: "5432"
-      POSTGRES_USER: tryn
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tryn}
-      POSTGRES_DB: tryn
+      POSTGRES_USER: ${POSTGRES_USER:-tryn}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tryn_dev_password_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-tryndb}
+      QDRANT_HOST: tryn-qdrant
+      QDRANT_PORT: "6333"
       AUDIT_HMAC_KEY_PATH: secret/tryn/audit/hmac_key
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
     volumes:
       - ../scripts:/scripts:ro
       - ./scheduler/crontab.txt:/etc/crontabs/root:ro
+      - tryn_backups:/backups
+      # rotate-vault-secrets.sh uses `docker exec`/`docker restart`.
+      - /var/run/docker.sock:/var/run/docker.sock
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
         set -eu
-        apk add --no-cache bash curl docker-cli python3 py3-requests >/dev/null
+        apk add --no-cache bash curl docker-cli postgresql-client python3 py3-requests >/dev/null
         # supercronic binary — single statically-linked Go binary.
         if [ ! -x /usr/local/bin/supercronic ]; then
           curl -fsSL -o /usr/local/bin/supercronic \
@@ -43,3 +50,15 @@ services:
         fi
         echo "[tryn-scheduler] starting supercronic"
         exec supercronic /etc/crontabs/root
+
+# This overlay runs alongside the main stack, so it joins the existing
+# tryn-internal network and shares the backups volume rather than creating
+# its own.
+networks:
+  tryn-internal:
+    external: true
+    name: tryn-internal
+
+volumes:
+  tryn_backups:
+    driver: local

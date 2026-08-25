@@ -50,10 +50,31 @@ services:
       - "${OPA_PORT:-8181}:8181"
 
   redpanda:
+    # Add a dedicated EXTERNAL Kafka listener so host clients (unit tests,
+    # rpk from the host, local tooling) can actually reach the broker. The
+    # base compose only advertises INTERNAL://redpanda:9092, which a host
+    # client cannot resolve — connecting to 127.0.0.1:9092 gets metadata
+    # pointing back at "redpanda" and fails with a host-resolution error.
+    # The EXTERNAL listener advertises 127.0.0.1:19092, which resolves from
+    # the host. Overriding `command` replaces the base list, so the full
+    # start command is repeated here with the extra listener.
+    command:
+      - redpanda
+      - start
+      - --kafka-addr=INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:19092
+      - --advertise-kafka-addr=INTERNAL://redpanda:9092,EXTERNAL://127.0.0.1:19092
+      - --smp=1
+      - --memory=1G
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --node-id=0
+      - --check=false
+      - --mode=dev-container
     ports:
-      # The 9092 Kafka listener for client connections. Other ports
-      # (admin 9644, RPC 33145, etc.) stay internal.
+      # 9092 = internal listener (advertises redpanda:9092 — only useful from
+      # inside the docker network). 19092 = external listener for host clients.
       - "${REDPANDA_PORT:-9092}:9092"
+      - "${REDPANDA_EXTERNAL_PORT:-19092}:19092"
 
   keycloak:
     ports:

@@ -82,17 +82,16 @@ def redis_host_env() -> bool:
 
 @pytest.fixture
 def pinned_gate_path():
-    """Pin sys.path[0] to the gate dir for tests that do bare-name imports.
+    """No-op kept for backward compatibility.
 
-    Mirrors the helper in tests/unit/gate/conftest.py but at a
-    smaller scope — only flips when the test asks for it."""
-    from tests.unit.conftest import _swap_sys_path_for
-    _swap_sys_path_for(str(GATE_DIR))
+    The agents now use package-qualified imports (``from gate.X``), so no
+    ``sys.path``/``sys.modules`` surgery is needed. Tests still request this
+    fixture by name; it simply yields.
+    """
     yield
 
 
 @pytest.fixture
 def pinned_heal_path():
-    from tests.unit.conftest import _swap_sys_path_for
-    _swap_sys_path_for(str(HEAL_DIR))
+    """No-op — see :func:`pinned_gate_path`."""
     yield

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from services import (
+from heal.services import (
     elasticsearch_client,
     litellm,
     postgres,

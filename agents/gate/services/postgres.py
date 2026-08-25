@@ -18,7 +18,7 @@ import psycopg2
 import psycopg2.extras
 import psycopg2.pool
 
-from config import SETTINGS
+from gate.config import SETTINGS
 
 
 log = logging.getLogger("gate.postgres")
@@ -210,7 +210,7 @@ def suspend_agent(
     cert_serial = row.get("mtls_cert_id") if isinstance(row, dict) else None
     if cert_serial:
         try:
-            from services import vault
+            from gate.services import vault
 
             vault.revoke_agent_certificate(cert_serial)
         except Exception as exc:  # noqa: BLE001

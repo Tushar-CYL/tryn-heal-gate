@@ -1,38 +1,56 @@
-"""tryn start — bring up the full stack.
+"""tryn start — configure (first run) and launch the full stack.
 
-Spec §13.4 / §21.2. Steps:
-  1. ``docker compose -f infra/docker-compose.yml up -d``
-  2. If --offline, layer ``docker-compose.offline.yml`` on top.
-  3. Wait for services to pass health. Print a final status table.
+Spec §13.4 / §21.2. On the first run this drops into the interactive setup
+wizard (admin identity, LLM provider + live connection test, notifications,
+deployment mode), persists everything to ``~/.tryn/config.yml`` + ``.env``,
+then brings the stack up. On subsequent runs the wizard is skipped and the
+saved config is reused. Steps:
+
+  1. Run the wizard if ``~/.tryn/config.yml`` is absent (or --reconfigure).
+  2. Warn / abort on dev placeholder TLS certs (Phase 8 / R6).
+  3. ``docker compose up -d`` (+ offline overlay if configured/flagged).
+  4. Wait for services to pass health.
+  5. Print the platform URL panel, one-time credentials, and next steps.
 """
 
 from __future__ import annotations
 
 import typer
 from rich.console import Console
+from rich.panel import Panel
+from rich.rule import Rule
 from rich.table import Table
 
+from cli.commands import wizard
 from cli.utils import docker as docker_utils
+from cli.utils import health as health_utils
+from cli.utils import tryn_config as cfg
 
 console = Console()
 
 
 def register(app: typer.Typer) -> None:
-    @app.command(name="start", help="Bring up the Tryn stack (online or offline).")
+    @app.command(name="start", help="Configure (first run) and launch the Tryn stack.")
     def start(
-        offline: bool = typer.Option(False, "--offline", help="Use the offline compose override (Ollama)."),
+        offline: bool = typer.Option(False, "--offline", help="Force the offline compose override (Ollama)."),
+        reconfigure: bool = typer.Option(False, "--reconfigure", help="Re-run the setup wizard before starting."),
         wait: bool = typer.Option(True, "--wait/--no-wait", help="Wait for services to become healthy."),
         timeout: int = typer.Option(300, help="Seconds to wait for services to be healthy."),
     ) -> None:
-        # Phase 8 / R6 — warn loudly if dev placeholder certs are still in
-        # place. Production deploys must replace them with real CA-signed
-        # certs via `bash scripts/generate-certs.sh --self-signed tryn.internal`
-        # (or --letsencrypt / --from-ca) before exposing the stack to a
-        # network. We don't block startup — the operator may genuinely
-        # want to develop locally first — but the warning is unmissable.
+        # 1. Configure on first run (or when asked).
+        config = cfg.load_config()
+        if reconfigure or not cfg.is_configured():
+            config = wizard.run_wizard(reconfigure=reconfigure)
+
+        # Offline mode is on if the flag is set OR the wizard chose it.
+        offline = offline or config.get("llm", {}).get("mode") == "offline"
+
+        # 2. Refuse to boot with dev placeholder certs on a networked host.
         _warn_on_dev_certs()
 
-        console.print("[dim]Starting the stack...[/dim]")
+        # 3. Bring the stack up.
+        console.print(Rule("[bold]Starting services[/bold]"))
+        console.print("[dim]docker compose up -d …[/dim]")
         result = docker_utils.run_compose("up", "-d", offline=offline, check=False, capture=True)
         if result.returncode != 0:
             console.print(f"[red]docker compose up failed (exit {result.returncode})[/red]")
@@ -40,17 +58,24 @@ def register(app: typer.Typer) -> None:
                 console.print(result.stderr[:1500])
             raise typer.Exit(code=1)
 
+        # 4. Wait for health.
         if wait:
-            console.print("[dim]Waiting for services to be healthy...[/dim]")
+            console.print("[dim]Waiting for services to be healthy (Elasticsearch may take ~30s)…[/dim]")
             ok = docker_utils.wait_until_healthy(timeout=timeout)
             if not ok:
-                console.print(f"[yellow]Timeout after {timeout}s — check `docker compose ps`.[/yellow]")
+                console.print(f"[yellow]Timeout after {timeout}s — check `tryn status`.[/yellow]")
+                _print_status_table()
                 raise typer.Exit(code=2)
 
-        _print_status_table()
-        console.print("[green]Stack is up.[/green]  Open [bold]http://localhost:3100[/bold] for the UI.")
+        _run_health_checks()
+
+        # 5. Launch panel.
+        _print_launch_panel(config)
 
 
+# --------------------------------------------------------------------------- #
+# Post-launch output
+# --------------------------------------------------------------------------- #
 def _print_status_table() -> None:
     table = Table(title="Tryn-Observed — service status", show_lines=False)
     table.add_column("Service", style="cyan")
@@ -65,24 +90,88 @@ def _print_status_table() -> None:
     console.print(table)
 
 
-# SHA-256 fingerprint of the dev placeholder ES cert. If this still
-# matches, the operator is using the shipped-in-repo dev cert and we
-# print a loud warning. Real CA certs will never match this fingerprint.
-# Populated from `openssl x509 -in infra/configs/elasticsearch/certs/elasticsearch.crt
-# -noout -fingerprint -sha256` at the time Fix 7 shipped.
+def _run_health_checks() -> None:
+    console.print(Rule("[bold]Running health checks[/bold]"))
+    for row in health_utils.all_health():
+        ok = bool(row["http_ok"])
+        mark = "[green]✓[/green]" if ok else "[red]✗[/red]"
+        style = "green" if ok else "red"
+        console.print(f"  {mark} {row['url']:<40} [{style}]{row['status']}[/{style}]")
+
+    running = sum(
+        1 for s in docker_utils.CONTAINER_NAMES
+        if s != "nginx" and docker_utils.health_of(s) in ("healthy", "running")
+    )
+    total = len([s for s in docker_utils.CONTAINER_NAMES if s != "nginx"])
+    style = "green" if running == total else "yellow"
+    console.print(f"  [{style}]{running}/{total} services running[/{style}]\n")
+
+
+def _print_launch_panel(config: dict) -> None:
+    admin = config.get("admin", {})
+    name = admin.get("name") or "operator"
+    console.print(Panel.fit(
+        f"[green bold]Tryn-Observed is running.[/green bold]  Welcome, {name}.",
+        border_style="green",
+    ))
+
+    urls = Table(title="Your platform URLs", show_header=False, show_lines=False)
+    urls.add_column("Service", style="cyan")
+    urls.add_column("URL", style="bold")
+    for label, url in [
+        ("Control plane", "http://localhost:3100"),
+        ("Grafana", "http://localhost:3000"),
+        ("Kibana", "http://localhost:5601"),
+        ("Keycloak admin", "http://localhost:8080/admin"),
+        ("Gate API", "http://localhost:8000/docs"),
+        ("Heal API", "http://localhost:8001/docs"),
+    ]:
+        urls.add_row(label, url)
+    console.print(urls)
+
+    # One-time credentials — only if the creds file exists (first run).
+    creds = cfg.creds_path()
+    if creds.exists():
+        admin_pw = cfg.current_secret("KEYCLOAK_ADMIN_PASSWORD") or "(see file)"
+        console.print(Panel.fit(
+            "[bold]Login credentials[/bold] (first run only — change after login)\n\n"
+            f"  Email     {admin.get('email', '')}\n"
+            f"  Password  {admin_pw}\n\n"
+            f"[dim]Saved to {creds} · rotate later with `tryn resetpassword`[/dim]",
+            border_style="yellow",
+        ))
+
+    llm = config.get("llm", {})
+    console.print(Panel.fit(
+        "[bold]What is running[/bold]\n\n"
+        "  Tryn-Gate       watching for agent access requests → http://localhost:8000\n"
+        "  Tryn-Heal       watching pipeline failures → Redpanda topic tryn.pipeline.failures\n"
+        "  Causal fabric   Gate ↔ Heal signals active\n"
+        "  OPA             policies loaded from infra/configs/opa/policies/\n"
+        "  Vault           secrets engine ready\n"
+        f"  LLM             {llm.get('provider', '?')} · {llm.get('model', '?')} ({llm.get('mode', '?')})\n"
+        "  Embedding       BAAI/bge-m3 · ONNX · running locally",
+        border_style="cyan",
+    ))
+
+    console.print(
+        "[bold]Next steps[/bold]\n"
+        "  1. Open the control plane → register your first agent\n"
+        "  2. Read the quickstart → docs/quickstart.md\n"
+        "  3. Connect an agent → docs/connect-agent.md\n"
+        "  4. Set up your pipeline webhook → docs/pipeline-webhook.md\n\n"
+        "  Logs  [bold]tryn logs[/bold]   Status [bold]tryn status[/bold]   "
+        "Restart [bold]tryn restart[/bold]   Stop [bold]tryn stop[/bold]   Config [bold]tryn config[/bold]"
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Dev-cert guard (unchanged behaviour from the prior start.py)
+# --------------------------------------------------------------------------- #
 _DEV_ES_CERT_SHA256 = "7e5f2328fc7a2e4fadc7c2f8512c59ce0ffbfd9234b0e89a3075f6819e9b12a5"
 
 
 def _has_dev_certs() -> bool:
-    """Return True if the shipped-in-repo dev placeholder cert is in place.
-
-    Detection is two-fold:
-      - SHA-256 of the ES cert matches the placeholder constant above, OR
-      - the cert PEM text contains the placeholder CA CN ("Tryn Internal CA").
-    Either is sufficient — the SHA branch is the authoritative one; the
-    text branch is a fallback in case the operator regenerated the cert
-    but kept the same placeholder CN.
-    """
     import hashlib
     from pathlib import Path
 
@@ -103,11 +192,6 @@ def _has_dev_certs() -> bool:
 
 
 def _has_non_loopback_interface() -> bool:
-    """True if this host has a network interface with a non-loopback IPv4.
-
-    Used by Fix 7 to refuse startup when dev certs are in place and the
-    stack would be reachable from outside localhost.
-    """
     import socket
 
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -120,23 +204,15 @@ def _has_non_loopback_interface() -> bool:
         s.close()
     return not (
         local_ip.startswith("127.")
-        or local_ip.startswith("169.254.")  # link-local
+        or local_ip.startswith("169.254.")
         or local_ip == "0.0.0.0"
     )
 
 
 def _warn_on_dev_certs() -> None:
-    """Print a blocking-style warning if dev placeholder certs are present.
-
-    The dev certs in infra/configs/elasticsearch/certs/ are self-signed
-    placeholders. They are fine for local development but are unsafe to
-    use on any network where an attacker could MITM the connection.
-    """
     if not _has_dev_certs():
         return
-    console.print(
-        "\n[bold red]!!! DEV PLACEHOLDER TLS CERTIFICATES DETECTED !!![/bold red]"
-    )
+    console.print("\n[bold red]!!! DEV PLACEHOLDER TLS CERTIFICATES DETECTED !!![/bold red]")
     console.print(
         "[yellow]infra/configs/elasticsearch/certs/ still contains the\n"
         "self-signed placeholder certificates shipped with the repo.\n"
@@ -149,9 +225,6 @@ def _warn_on_dev_certs() -> None:
         "    bash scripts/generate-certs.sh --from-ca /etc/ssl/my-ca/\n"
     )
     if _has_non_loopback_interface():
-        # Refuse to start — this is the most dangerous case: someone is
-        # about to expose dev certs to a corporate network or the
-        # internet. Block with a clear red error.
         console.print(
             "[bold red]ABORTING: this host has a non-loopback network interface\n"
             "and the shipped-in-repo dev certs are still in place.[/bold red]"

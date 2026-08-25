@@ -18,7 +18,7 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-from config import SETTINGS
+from gate.config import SETTINGS
 
 
 log = logging.getLogger("gate.otel")
@@ -38,9 +38,13 @@ def init_tracing() -> None:
         try:
             resource = Resource.create({"service.name": SETTINGS.otel_service_name})
             provider = TracerProvider(resource=resource)
+            # TLS to the collector is off by default (dev collector has no
+            # cert); production sets OTEL_EXPORTER_OTLP_INSECURE=false and
+            # terminates TLS at the collector.
+            insecure = os.environ.get("OTEL_EXPORTER_OTLP_INSECURE", "true").lower() == "true"
             exporter = OTLPSpanExporter(
                 endpoint=os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", SETTINGS.otel_endpoint),
-                insecure=True,
+                insecure=insecure,
             )
             provider.add_span_processor(BatchSpanProcessor(exporter))
             trace.set_tracer_provider(provider)

@@ -18,7 +18,7 @@ import numpy as np
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, PointStruct, VectorParams
 
-from config import SETTINGS
+from gate.config import SETTINGS
 
 
 log = logging.getLogger("gate.qdrant")
@@ -81,13 +81,13 @@ def search_purpose(agent_id: str, vector: np.ndarray, limit: int = 1) -> list[An
     # Use a filter to restrict to this agent's vector (each agent has one).
     from qdrant_client.models import FieldCondition, Filter, MatchValue
 
-    return client.search(
+    return client.query_points(
         collection_name="agent_purposes",
-        query_vector=vector.tolist(),
+        query=vector.tolist(),
         query_filter=Filter(must=[FieldCondition(key="agent_id", match=MatchValue(value=agent_id))]),
         limit=limit,
         with_payload=True,
-    )
+    ).points
 
 
 # ---------------------------------------------------------------------------
@@ -135,13 +135,13 @@ def search_baseline(agent_id: str, vector: np.ndarray) -> float:
     from qdrant_client.models import FieldCondition, Filter, MatchValue
 
     client = get_client()
-    hits = client.search(
+    hits = client.query_points(
         collection_name="agent_baselines",
-        query_vector=vector.tolist(),
+        query=vector.tolist(),
         query_filter=Filter(must=[FieldCondition(key="agent_id", match=MatchValue(value=agent_id))]),
         limit=1,
         with_payload=False,
-    )
+    ).points
     if not hits:
         return 1.0  # No baseline yet → assume no drift.
     return float(hits[0].score)

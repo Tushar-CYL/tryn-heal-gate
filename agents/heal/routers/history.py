@@ -6,8 +6,8 @@ from typing import Optional
 
 from fastapi import APIRouter, Query
 
-from schemas import HealingRecord
-from services import postgres as _pg
+from heal.schemas import HealingRecord
+from heal.services import postgres as _pg
 
 
 router = APIRouter(tags=["history"])

@@ -11,9 +11,9 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Query
 
-from agent import invoke as graph_invoke
-from schemas import GateRequestPayload, GateRequestResponse, DecisionRow
-from services import postgres
+from gate.agent import invoke as graph_invoke
+from gate.schemas import GateRequestPayload, GateRequestResponse, DecisionRow
+from gate.services import postgres
 
 
 log = logging.getLogger("gate.routers.requests")

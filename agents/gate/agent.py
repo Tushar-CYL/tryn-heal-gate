@@ -32,10 +32,10 @@ from typing import Annotated, Any, Literal, Optional, TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from config import SETTINGS
-from embedding import encode
-from observability import current_trace_id_hex, get_tracer
-from services import audit, litellm, metrics, opa, postgres, qdrant, redis_client
+from gate.config import SETTINGS
+from gate.embedding import encode
+from gate.observability import current_trace_id_hex, get_tracer
+from gate.services import audit, litellm, metrics, opa, postgres, qdrant, redis_client
 
 
 log = logging.getLogger("gate.agent")
@@ -139,7 +139,7 @@ def _score_to_decision(score: float, opa_result: str, resource: str = "") -> str
     if opa_result == "allow":
         # OPA said allow — gate on risk score (defense in depth).
         try:
-            from fabric import signal_state  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
+            from gate.fabric import signal_state  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
             low_band = signal_state.effective_threshold(resource, SETTINGS.low_threshold)
             high_band = signal_state.effective_threshold(resource, SETTINGS.high_threshold)
         except Exception:  # noqa: BLE001
@@ -242,7 +242,7 @@ def node_check_drift(state: GateState) -> GateState:
         # Phase 4 — high-priority flag emission on drift spike. See doc §6.3.
         if state["drift_flag"]:
             try:
-                from fabric import publisher  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
+                from gate.fabric import publisher  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
                 publisher.publish_flag(
                     flag_type="drift_spike",
                     request_id=state.get("request_id", ""),
@@ -297,7 +297,7 @@ def node_check_collusion(state: GateState) -> GateState:
         # See doc §6.3 (collusion → flag + elevated-scrutiny signal to Heal).
         if flag:
             try:
-                from fabric import publisher  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
+                from gate.fabric import publisher  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
                 publisher.publish_flag(
                     flag_type="collusion_detected",
                     request_id=state.get("request_id", ""),
@@ -473,7 +473,7 @@ def _persist_and_publish(state: GateState, decision: str) -> GateState:
         otel_trace_id=state["otel_trace_id"],
     )
     # Fabric publish.
-    from fabric import publisher  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
+    from gate.fabric import publisher  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
     publisher.publish_decision(
         request_id=state.get("request_id", ""),
         agent_id=state.get("agent_id", ""),
@@ -504,6 +504,21 @@ def node_block(state: GateState) -> GateState:
     tracer = get_tracer()
     with tracer.start_as_current_span("gate.block"):
         state["decision"] = "block"
+        # The identity gate routes straight here (verify_identity -> block),
+        # bypassing the scoring node that normally populates decision_reasons.
+        # Make sure the reason is always recorded so the audit row and the
+        # fabric event carry it (e.g. "unknown_agent", "agent_suspended").
+        if not state.get("decision_reasons"):
+            reasons: list[str] = []
+            if state.get("identity_reason"):
+                reasons.append(state["identity_reason"])
+            if state.get("semantic_flag"):
+                reasons.append("semantic_distance")
+            if state.get("drift_flag"):
+                reasons.append("behavioral_drift")
+            if state.get("collusion_flag"):
+                reasons.append("collusion_pattern")
+            state["decision_reasons"] = reasons
         return _persist_and_publish(state, "block")
 
 
@@ -531,7 +546,7 @@ def node_escalate(state: GateState) -> GateState:
         # already persisted in Redis so the UI is always authoritative.
         try:
             import os
-            from services import notifier
+            from gate.services import notifier
             notifier.notify_approval_needed(
                 request_id=state.get("request_id", ""),
                 agent_id=state.get("agent_id", ""),

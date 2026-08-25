@@ -29,7 +29,7 @@ import os
 import time
 from typing import Optional, Tuple
 
-from services import redis_client
+from gate.services import redis_client
 
 
 log = logging.getLogger("gate.approval_tokens")

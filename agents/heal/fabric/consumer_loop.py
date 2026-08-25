@@ -25,7 +25,7 @@ import threading
 import time
 from typing import Any, Optional
 
-from agents.heal.config import SETTINGS
+from heal.config import SETTINGS
 
 from . import consumer, signal_handlers, signal_state
 

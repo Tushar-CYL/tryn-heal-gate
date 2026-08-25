@@ -18,9 +18,9 @@ import json
 import logging
 from typing import Any, Callable, Iterable, Optional
 
-from confluent_kafka import Consumer, TopicPartition
+from confluent_kafka import Consumer, KafkaException, TopicPartition
 
-from agents.heal.config import SETTINGS
+from heal.config import SETTINGS
 
 
 log = logging.getLogger("heal.fabric.consumer")
@@ -34,6 +34,35 @@ def make_consumer(group_id: str, timeout_ms: int = 5000) -> Consumer:
         "enable.auto.commit": False,
         "socket.timeout.ms": timeout_ms,
     })
+
+
+def _seek_with_retry(
+    consumer: Consumer,
+    topic: str,
+    offset: int,
+    attempts: int = 15,
+    poll_interval: float = 0.2,
+) -> None:
+    """Seek to `offset` on partition 0, tolerating the assignment race.
+
+    librdkafka processes `assign()` on a background thread, so a `seek()`
+    issued immediately after it can fail with
+    ``_STATE: Failed to seek ... Erroneous state``. Poll briefly between
+    attempts to let the assignment settle, then re-seek. Since we always seek
+    back to the requested offset, any messages surfaced by the settle-polls
+    are re-read afterwards.
+    """
+    tp = TopicPartition(topic, 0, offset)
+    last_exc: Optional[KafkaException] = None
+    for _ in range(attempts):
+        try:
+            consumer.seek(tp)
+            return
+        except KafkaException as exc:
+            last_exc = exc
+            consumer.poll(poll_interval)  # drive assignment to a ready state
+    if last_exc is not None:
+        raise last_exc
 
 
 def consume_messages(
@@ -52,7 +81,7 @@ def consume_messages(
         consumer.assign([tp])
         low, high = consumer.get_watermark_offsets(tp, timeout=5.0)
         start = max(low, high - max_messages)
-        consumer.seek(TopicPartition(topic, 0, start))
+        _seek_with_retry(consumer, topic, start)
 
         import time as _time
         out: list[dict[str, Any]] = []
@@ -82,7 +111,7 @@ def poll_with_handler(
     handled = 0
     try:
         consumer.assign([TopicPartition(topic, 0)])
-        consumer.seek(TopicPartition(topic, 0, 0))
+        _seek_with_retry(consumer, topic, 0)
         msg = consumer.poll(timeout_seconds)
         if msg is not None and not msg.error():
             try:

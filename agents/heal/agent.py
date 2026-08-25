@@ -35,11 +35,11 @@ from typing import Any, Optional, TypedDict
 import httpx
 from langgraph.graph import END, StateGraph
 
-from config import SETTINGS
+from heal.config import SETTINGS
 # Import via gate.embedding to avoid the heal-side `embedding` package shadowing itself.
 from gate.embedding import encode
-from observability import current_trace_id_hex, get_tracer
-from services import (
+from heal.observability import current_trace_id_hex, get_tracer
+from heal.services import (
     elasticsearch_client,
     litellm,
     metrics,
@@ -283,7 +283,7 @@ def node_isolate(state: HealState) -> HealState:
         # Mark the isolation key as "active" — any upstream rerouting will
         # push payload here while we drain. We don't have real upstream
         # subscribers in Phase 3, so we just publish the degraded event.
-        from fabric import publisher  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
+        from heal.fabric import publisher  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
         publisher.publish_degraded(component_id, state.get("pipeline_id", ""), state.get("healing_id"))
         redis_client.queue_push(component_id, {"event": "isolation_marker", "healing_id": state["healing_id"]})
         span.set_attribute("isolation.queue", f"tryn:queue:{component_id}")
@@ -294,7 +294,7 @@ def node_isolate(state: HealState) -> HealState:
 def node_query_graph(state: HealState) -> HealState:
     tracer = get_tracer()
     with tracer.start_as_current_span("heal.query_graph") as span:
-        from graph import DependencyGraph, load_from_cache
+        from heal.graph import DependencyGraph, load_from_cache
 
         graph = load_from_cache() or DependencyGraph()
         comp_id = state["component_id"]
@@ -365,7 +365,7 @@ def node_rca(state: HealState) -> HealState:
 def node_simulate(state: HealState) -> HealState:
     tracer = get_tracer()
     with tracer.start_as_current_span("heal.simulate") as span:
-        from graph import DependencyGraph, load_from_cache
+        from heal.graph import DependencyGraph, load_from_cache
 
         graph = load_from_cache() or DependencyGraph()
         candidates = list(state.get("fix_candidates") or [])
@@ -467,7 +467,7 @@ def node_memory_write(state: HealState) -> HealState:
         success = state.get("decision") == "resolved"
         # Compute graph-state hash so future failures can recognize topology.
         try:
-            from graph import load_from_cache
+            from heal.graph import load_from_cache
             graph = load_from_cache()
             graph_hash = hashlib.sha256((graph.to_json() if graph else "").encode("utf-8")).hexdigest()[:16]
         except Exception:  # noqa: BLE001
@@ -524,7 +524,7 @@ def node_memory_write(state: HealState) -> HealState:
             )
         except Exception as exc:  # noqa: BLE001
             log.warning("healing_record insert failed: %r", exc)
-        from fabric import publisher  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
+        from heal.fabric import publisher  # Phase 10: relies on conftest clearing tests/unit/fabric from sys.path
         publisher.publish_resolution(
             healing_id=state["healing_id"],
             component_id=state["component_id"],

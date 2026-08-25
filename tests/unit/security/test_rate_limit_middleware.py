@@ -37,16 +37,7 @@ def gate_app(monkeypatch, pinned_gate_path):
     monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "600")
 
-    # Re-import with gate on path.
-    import importlib
-    import sys
-    if "middleware" in sys.modules and "middleware.rate_limit" in sys.modules:
-        importlib.reload(sys.modules["middleware.rate_limit"])
-    # Add gate dir to sys.path so 'middleware' resolves.
-    if str(GATE_DIR) not in sys.path:
-        sys.path.insert(0, str(GATE_DIR))
-
-    from middleware.rate_limit import RateLimitMiddleware
+    from gate.middleware.rate_limit import RateLimitMiddleware
 
     from fastapi import FastAPI
 
@@ -66,7 +57,7 @@ def gate_app(monkeypatch, pinned_gate_path):
 
 def test_rate_limit_allows_first_request(gate_app, monkeypatch):
     """Under-budget → 200 + X-RateLimit-Limit header."""
-    from services import redis_client
+    from gate.services import redis_client
 
     monkeypatch.setattr(
         redis_client, "rate_limit_check_headers",
@@ -81,7 +72,7 @@ def test_rate_limit_allows_first_request(gate_app, monkeypatch):
 
 def test_rate_limit_returns_429_on_over_budget(gate_app, monkeypatch):
     """Over-budget → 429 + Retry-After header."""
-    from services import redis_client
+    from gate.services import redis_client
 
     monkeypatch.setattr(
         redis_client, "rate_limit_check_headers",
@@ -101,7 +92,7 @@ def test_rate_limit_returns_429_on_over_budget(gate_app, monkeypatch):
 
 def test_rate_limit_health_endpoint_exempt(gate_app, monkeypatch):
     """Even when over budget, /gate/health is exempt."""
-    from services import redis_client
+    from gate.services import redis_client
 
     # The middleware short-circuits health BEFORE calling the counter,
     # so we set up the counter to throw if it's called (which would
@@ -120,7 +111,7 @@ def test_rate_limit_health_endpoint_exempt(gate_app, monkeypatch):
 
 def test_rate_limit_fails_open_on_redis_error(gate_app, monkeypatch, caplog):
     """Redis error → request goes through, warning logged."""
-    from services import redis_client
+    from gate.services import redis_client
 
     def _raise(*args, **kwargs):
         raise ConnectionError("redis is down")
@@ -131,10 +122,10 @@ def test_rate_limit_fails_open_on_redis_error(gate_app, monkeypatch, caplog):
     # Re-import the middleware to pick up the new env var.
     import importlib
     import sys
-    mod = sys.modules["middleware.rate_limit"]
+    mod = sys.modules["gate.middleware.rate_limit"]
     importlib.reload(mod)
     from fastapi import FastAPI
-    from middleware.rate_limit import RateLimitMiddleware
+    from gate.middleware.rate_limit import RateLimitMiddleware
 
     app = FastAPI()
     app.add_middleware(RateLimitMiddleware)
@@ -157,7 +148,7 @@ def test_rate_limit_fails_closed_on_redis_error_when_configured(
     gate_app, monkeypatch
 ):
     """When RATE_LIMIT_FAIL_CLOSED=true, Redis error → 503."""
-    from services import redis_client
+    from gate.services import redis_client
 
     def _raise(*args, **kwargs):
         raise ConnectionError("redis is down")
@@ -167,10 +158,10 @@ def test_rate_limit_fails_closed_on_redis_error_when_configured(
 
     import importlib
     import sys
-    mod = sys.modules["middleware.rate_limit"]
+    mod = sys.modules["gate.middleware.rate_limit"]
     importlib.reload(mod)
     from fastapi import FastAPI
-    from middleware.rate_limit import RateLimitMiddleware
+    from gate.middleware.rate_limit import RateLimitMiddleware
 
     app = FastAPI()
     app.add_middleware(RateLimitMiddleware)
@@ -190,7 +181,7 @@ def test_rate_limit_disabled_by_env(gate_app, monkeypatch):
     """When RATE_LIMIT_ENABLED=false, the middleware is a no-op."""
     monkeypatch.setenv("RATE_LIMIT_ENABLED", "false")
 
-    from services import redis_client
+    from gate.services import redis_client
 
     def _must_not_be_called(*args, **kwargs):
         raise AssertionError("counter should not be called when disabled")
@@ -199,10 +190,10 @@ def test_rate_limit_disabled_by_env(gate_app, monkeypatch):
 
     import importlib
     import sys
-    mod = sys.modules["middleware.rate_limit"]
+    mod = sys.modules["gate.middleware.rate_limit"]
     importlib.reload(mod)
     from fastapi import FastAPI
-    from middleware.rate_limit import RateLimitMiddleware
+    from gate.middleware.rate_limit import RateLimitMiddleware
 
     app = FastAPI()
     app.add_middleware(RateLimitMiddleware)

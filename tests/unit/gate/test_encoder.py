@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from embedding import cosine, encode, get_encoder
+from gate.embedding import cosine, encode, get_encoder
 
 
 def test_hf_seed_is_1024():

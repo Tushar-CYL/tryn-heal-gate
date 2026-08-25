@@ -23,7 +23,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from agents.gate.config import SETTINGS
+from gate.config import SETTINGS
 
 
 log = logging.getLogger("gate.fabric.publisher")

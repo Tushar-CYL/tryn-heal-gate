@@ -1,19 +1,119 @@
-**/.git
-**/.gitignore
-**/.venv
-**/venv
+# =============================================================================
+# .dockerignore — Production build exclusions
+# =============================================================================
+# Excludes everything not needed for the Docker build context.
+# This speeds up builds and prevents secrets from leaking into images.
+#
+# The build context for both Gate and Heal is the REPO ROOT (see
+# docker-compose.yml: context: ..). This file lives at the repo root.
+
+# --- Version control ---
+.git
+.gitignore
+.gitattributes
+.github
+
+# --- IDE / Editor ---
+.idea
+.vscode
+*.swp
+*.swo
+*~
+.DS_Store
+
+# --- Python cache / virtual envs ---
 **/__pycache__
-**/.pytest_cache
-**/.idea
-**/.vscode
-**/*.log
-**/node_modules
-**/dist
-**/build
-**/.env
-**/.vault-init.txt
-**/tests
-**/docs
-**/scripts
-README.md
+**/*.pyc
+**/*.pyo
+**/*.pyd
+.venv
+venv
+env
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+.tox
+
+# --- Test files (not needed in production images) ---
+tests/
+**/test_*.py
+**/*_test.py
+conftest.py
+pytest.ini
+
+# --- Documentation ---
+docs/
+*.md
+!README.md
 LICENSE
+
+# --- Scripts (healthcheck scripts ARE needed - see below) ---
+scripts/*.sh
+!scripts/healthcheck.sh
+!scripts/wait-healthy.sh
+!scripts/init-*.sh
+!scripts/verify-*.sh
+!scripts/generate-certs.sh
+!scripts/compute-audit-hmac.sh
+!scripts/verify-audit-log.sh
+!scripts/rotate-vault-secrets.sh
+!scripts/security-scan.sh
+!scripts/export-images.sh
+!scripts/export-helm.sh
+
+# --- CI/CD ---
+.github/workflows/
+
+# --- Helm chart (deployed separately) ---
+helm/
+
+# --- Local config / secrets ---
+.env
+.env.local
+.env.*.local
+.vault-init.txt
+*.pem
+*.key
+*.crt
+*.p12
+
+# --- Build artifacts ---
+dist/
+build/
+*.egg-info
+*.tar.gz
+*.whl
+
+# --- OS / temp ---
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+*.log
+*.tmp
+*.temp
+
+# --- Node / frontend (if any) ---
+node_modules/
+package-lock.json
+yarn.lock
+
+# --- Docker ---
+docker-compose.override.yml
+docker-compose.*.yml
+!docker-compose.yml
+!docker-compose.prod.yml
+!docker-compose.dev.yml
+!docker-compose.offline.yml
+!docker-compose.mtls.yml
+!docker-compose.scheduler.yml
+Dockerfile*
+!agents/gate/Dockerfile
+!agents/heal/Dockerfile
+
+# --- Editor/IDE config ---
+.project
+.classpath
+.settings/
+*.launch

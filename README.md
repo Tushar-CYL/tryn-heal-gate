@@ -1,19 +1,20 @@
 # Tryn-Observed
 
-Open-source platform with two autonomous AI agents — **Tryn-Gate** (AI agent trust & access firewall) and **Tryn-Heal** (pipeline self-healing) — connected by a shared causal fabric.
+Production-ready observability platform with two autonomous AI agents — **Tryn-Gate** (AI agent trust & access firewall) and **Tryn-Heal** (pipeline self-healing) — connected by a shared causal fabric.
 
-> **Phase 1 — Foundation.** This repository currently ships the full infrastructure substrate (14 services, databases, security, observability). Tryn-Gate, Tryn-Heal, and the `tryn` CLI land in Phases 2/3/7.
+> **v1.0.0 — Full platform.** All 10 roadmap phases complete. This repository ships the complete infrastructure (15 services), both agents, the causal fabric, observability, offline mode, email-based approval flow, and production hardening.
 
 See `tryn-observed-master-doc.md` for the complete product specification.
 
 ---
 
-## Quickstart
+## Quick Start (Development)
 
 ### Prerequisites
-- Docker 26.x + Docker Compose 2.27.x
-- 4 CPU cores, 8 GB RAM, 20 GB disk minimum
+- Docker 24+ with Compose v2
+- 8 GB RAM minimum (16 GB recommended)
 - Linux or Windows 11 with Docker Desktop (WSL2 backend)
+- Git Bash (Windows) for shell scripts
 
 ### One-shot setup
 
@@ -25,10 +26,10 @@ bash scripts/verify-phase1.sh
 ```
 
 The verification script will:
-1. Bring up all 14 services
+1. Bring up all 15 services (with dev host-port overrides)
 2. Wait for health checks to pass
 3. Initialize Qdrant collections, Redpanda topics, ES index templates, Keycloak realm, Vault AppRole
-4. Run the 7 unit tests
+4. Run the unit test suite
 5. Print a status table
 
 If everything passes, you'll see `Phase 1 complete` followed by a list of URLs and credentials.
@@ -41,87 +42,276 @@ If everything passes, you'll see `Phase 1 complete` followed by a list of URLs a
 | Kibana      | http://localhost:5601  | —       | (no auth in dev)        |
 | Keycloak    | http://localhost:8080  | admin   | admin                   |
 | Vault (dev) | http://localhost:8200  | —       | `tryn-dev-root-token`   |
+| Tryn-Gate   | http://localhost:8000  | —       | API key from registration |
+| Tryn-Heal   | http://localhost:8001  | —       | API key from registration |
+| NGINX       | http://localhost       | —       | Redirects to Grafana    |
 
 ---
 
-## Architecture (Phase 1)
+## Production Deployment
 
-```
-Internet
-   │
-   ▼
-[LiteLLM] ──► External LLM Provider (Groq / OpenAI / etc.)
-   │
-   ▼
-┌─────────────────────────────────────────────────────────────┐
-│  tryn-internal (Docker network)                              │
-│                                                              │
-│  [tryn-gate :8000]  [tryn-heal :8001]   ← Phases 2/3         │
-│         │                  │                                │
-│         └────────┬─────────┘                                │
-│                  │                                          │
-│  [postgres :5432] [redis :6379] [qdrant :6333]              │
-│  [elasticsearch :9200] [vault :8200] [opa :8181]            │
-│  [redpanda :9092] [prometheus :9090] [otel :4317]           │
-│  [litellm :4000]                                             │
-└─────────────────────────────────────────────────────────────┘
-   │
-┌──┴──────────────────────────────────────────────────────────┐
-│  nginx ingress (:80 / :443 — Grafana + Kibana + API proxy)  │
-│                                                              │
-│  [keycloak :8080] [grafana :3000] [kibana :5601]            │
-└─────────────────────────────────────────────────────────────┘
+### Prerequisites
+- Docker 24+ with Compose v2
+- 16 GB RAM minimum (32 GB recommended for production workloads)
+- External PostgreSQL (Cloud SQL, RDS, etc.) strongly recommended
+- TLS certificates from internal CA or Let's Encrypt
+- SMTP server for approval emails (Gmail, SendGrid, SES, etc.)
+
+### 1. Configure Environment
+
+```bash
+cp .env.example .env
+# Edit .env — ALL [REQUIRED] fields MUST be set
+# Generate strong passwords: openssl rand -hex 32
+# Set TRYN_PUBLIC_URL to your external hostname (e.g. https://tryn.example.com)
+# Set APPROVER_EMAILS for escalation emails (comma-separated)
+# Set SMTP_* for email notifications
+# Leave VAULT_DEV_ROOT_TOKEN_ID EMPTY for production Vault
 ```
 
-The 16-service count in the master doc includes Tryn-Gate and Tryn-Heal. Phase 1 ships the 14 services they depend on, plus a single nginx ingress (replaces the old React UI), with network aliases reserved so the agents can attach in Phase 2/3 without re-architecting the compose file.
+### 2. Generate Production TLS Certificates
+
+```bash
+# Option A: Self-signed (internal/air-gapped networks)
+bash scripts/generate-certs.sh --self-signed tryn.internal
+
+# Option B: Let's Encrypt (public internet required on port 80)
+bash scripts/generate-certs.sh --letsencrypt tryn.example.com admin@example.com
+
+# Option C: Use certs from your internal CA
+bash scripts/generate-certs.sh --from-ca /etc/ssl/my-ca/
+```
+
+### 3. Deploy Production Stack
+
+```bash
+# Start production stack (no dev host ports, resource limits, logging)
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml up -d
+
+# Initialize Vault (production mode: operator init + unseal)
+bash scripts/init-vault.sh
+
+# IMPORTANT: Copy Root Token from .vault-init.txt to VAULT_TOKEN in .env
+# Then restart agent services so they pick up AppRole credentials:
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml restart tryn-gate tryn-heal tryn-litellm
+
+# Initialize remaining services
+bash scripts/init-qdrant.sh
+bash scripts/init-redpanda.sh
+bash scripts/init-elasticsearch.sh
+bash scripts/init-keycloak.sh
+
+# Verify full stack
+bash scripts/verify-all-phases.sh
+```
+
+### 4. Enable mTLS (Optional — Phase 11)
+
+```bash
+# Client CA + agent cert already generated by generate-certs.sh
+# Switch nginx to mTLS config
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml -f infra/docker-compose.mtls.yml up -d nginx tryn-gate
+
+# Set TRYN_REQUIRE_MTLS=true in .env
+# Gate now rejects requests without valid client cert
+```
+
+### 5. Offline Mode (Air-gapped)
+
+```bash
+# Export all images to tarball
+bash scripts/export-images.sh tryn-images-v1.0.0.tar.gz
+
+# On air-gapped target:
+docker load -i tryn-images-v1.0.0.tar.gz
+# Start with offline compose override (adds Ollama, routes LiteLLM to it)
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml -f infra/docker-compose.offline.yml up -d
+```
 
 ---
 
-## Repository layout
+## Architecture (v1.0.0)
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        NGINX Ingress (80/443)                   │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐             │
+│  │ /api/gate/* │  │ /api/heal/* │  │ /grafana/   │             │
+│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘             │
+└─────────┼────────────────┼────────────────┼─────────────────────┘
+          ▼                ▼                ▼
+    ┌───────────┐    ┌───────────┐    ┌───────────┐
+    │ Tryn-Gate │    │ Tryn-Heal │    │  Grafana  │
+    │   :8000   │    │   :8001   │    │   :3000   │
+    └─────┬─────┘    └─────┬─────┘    └─────┬─────┘
+          │                │                │
+          └────────────────┼────────────────┘
+                           ▼
+              ┌────────────────────────────┐
+              │      tryn-internal         │
+              │   Docker Bridge Network    │
+              ├────────────────────────────┤
+              │ Postgres  │ Redis          │
+              │ Qdrant    │ Elasticsearch  │
+              │ Vault     │ OPA            │
+              │ Redpanda  │ Prometheus     │
+              │ OTel      │ LiteLLM        │
+              │ Keycloak  │ Scheduler      │
+              └────────────────────────────┘
+```
+
+### Service Inventory
+
+| Service | Internal Port | Purpose |
+|---------|---------------|---------|
+| nginx | 80/443 | Ingress, TLS termination, mTLS |
+| Tryn-Gate | 8000 | Policy agent (LangGraph) |
+| Tryn-Heal | 8001 | Self-healing agent (8-stage graph) |
+| Grafana | 3000 | Dashboards + unified alerting |
+| Kibana | 5601 | Log/trace exploration |
+| Elasticsearch | 9200 | Logs + traces + audit HMAC |
+| Prometheus | 9090 | Metrics |
+| OTel Collector | 4317/4318 | Trace ingestion |
+| LiteLLM | 4000 | LLM routing (Groq/Ollama) |
+| Redpanda | 9092 | Event bus (Kafka compat) |
+| Vault | 8200 | Secrets + PKI |
+| OPA | 8181 | Policy engine |
+| Keycloak | 8080 | Auth (OIDC) |
+| PostgreSQL | 5432 | Audit + state |
+| Redis | 6379 | Rate limit + queues |
+| Qdrant | 6333 | Vector search |
+| Scheduler | — | Cron: Vault rotation + audit HMAC |
+
+---
+
+## Key Features
+
+- **Tryn-Gate**: Semantic intent firewall with OPA + LangGraph agent (approve/block/escalate)
+- **Tryn-Heal**: 8-stage healing graph (Observe → Isolate → Diagnose → Simulate → Fix → Verify → Record → Drain)
+- **Causal Fabric**: Gate↔Heal signal exchange via Redpanda (flags, decisions, resolutions, causal)
+- **Approval Flow**: Email-based HMAC-signed approve/reject links (no UI)
+- **Audit Log**: Immutable Postgres + nightly HMAC verification
+- **Vault Integration**: AppRole auth, PKI for mTLS, secret rotation
+- **Observability**: OTel traces → Elasticsearch, Prometheus metrics, Grafana dashboards
+- **Security**: TLS everywhere, network isolation, rate limiting (fail-closed), TOTP
+
+---
+
+## Operations
+
+```bash
+# View logs
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml logs -f tryn-gate
+
+# Health checks (through nginx ingress)
+curl https://tryn.example.com/api/gate/health
+curl https://tryn.example.com/api/heal/health
+
+# Vault rotation (weekly via scheduler, or manual)
+bash scripts/rotate-vault-secrets.sh
+
+# Audit HMAC verification (daily via scheduler, or manual)
+bash scripts/verify-audit-log.sh
+
+# Export images for air-gapped deploy
+bash scripts/export-images.sh tryn-images-v1.0.0.tar.gz
+
+# Helm deploy (Kubernetes)
+helm install tryn helm/ --namespace tryn --create-namespace
+```
+
+---
+
+## Security
+
+See [docs/security.md](docs/security.md) for the complete hardening checklist.
+
+Production must satisfy:
+- ✅ No host ports on internal services (postgres, redis, qdrant, redpanda, vault, opa, keycloak)
+- ✅ TLS on Elasticsearch, Kibana, Grafana
+- ✅ Vault in production mode (operator init, not dev)
+- ✅ Rate limiting fail-closed (RATE_LIMIT_FAIL_CLOSED=true)
+- ✅ TOTP on admin user
+- ✅ Immutable audit log (no UPDATE/DELETE)
+- ✅ Nightly HMAC verification
+- ✅ Weekly secret rotation via scheduler
+
+---
+
+## Repository Layout
 
 ```
 .
 ├── infra/
-│   ├── docker-compose.yml          # 14 services, 2 networks
+│   ├── docker-compose.yml          # Base 15-service stack
+│   ├── docker-compose.dev.yml      # Dev host-port override
+│   ├── docker-compose.prod.yml     # Production override
+│   ├── docker-compose.offline.yml  # Offline mode (Ollama)
+│   ├── docker-compose.mtls.yml     # mTLS nginx overlay
+│   ├── docker-compose.scheduler.yml # Vault rotation + audit HMAC cron
 │   ├── .env.example                # All env vars documented
 │   ├── configs/                    # Per-service config files
-│   │   ├── grafana/                # Provisioning + 3 stub dashboards
+│   │   ├── grafana/                # Provisioning + dashboards
 │   │   ├── prometheus/             # Scrape configs
 │   │   ├── otel-collector/         # Telemetry pipeline
 │   │   ├── vault/                  # vault.hcl
 │   │   ├── opa/policies/           # gate.rego (default-deny)
-│   │   ├── elasticsearch/          # ES config + 2 index templates
+│   │   ├── elasticsearch/          # ES config + index templates
 │   │   ├── redpanda/               # Cluster config
-│   │   ├── keycloak/               # realm-export.json (4 clients, 4 roles)
+│   │   ├── keycloak/               # realm-export.json (4 roles)
+│   │   ├── nginx/                  # nginx.conf, nginx.mtls.conf
 │   │   └── litellm/                # LiteLLM routing config
-│   └── migrations/                 # 001_initial_schema.sql (6 tables)
-├── scripts/                        # init-*, wait-healthy, verify-phase1
-├── tests/unit/infra/               # 7 pytest files
-├── docs/                           # windows.md, more coming
+│   ├── migrations/                 # SQL schemas (001, 003)
+│   └── scheduler/                  # crontab.txt
+├── scripts/                        # init-*, verify-*, rotate-*, export-*
+├── agents/
+│   ├── gate/                       # Tryn-Gate (FastAPI + LangGraph)
+│   │   ├── services/               # Postgres, Redis, Qdrant, OPA, Vault
+│   │   ├── middleware/             # Rate limit, mTLS
+│   │   ├── routers/                # API endpoints
+│   │   ├── fabric/                 # Causal fabric publishers
+│   │   ├── observability/          # OTel tracing
+│   │   └── Dockerfile              # Multi-stage, non-root
+│   └── heal/                       # Tryn-Heal (LangGraph 8-stage)
+│       ├── graph/                  # Healing graph stages
+│       ├── observer/               # Graph observer
+│       ├── services/               # Postgres, Redis, Qdrant, Vault
+│       ├── routers/                # API endpoints
+│       └── Dockerfile              # Multi-stage, non-root
+├── tests/
+│   ├── unit/                       # 93+ unit tests
+│   ├── quality/                    # Cross-verification (opt-in)
+│   ├── e2e/                        # End-to-end tests
+│   └── requirements.txt
+├── docs/                           # windows.md, security.md, secrets-rotation.md, incident-response.md
+├── helm/                           # Kubernetes Helm chart
 ├── .env.example
-├── .gitignore
 ├── .dockerignore
+├── .gitignore
 ├── LICENSE                         # Apache 2.0
 └── README.md
 ```
 
 ---
 
-## Common commands
+## Common Commands
 
 ```bash
-# Start everything
-docker compose -f infra/docker-compose.yml up -d
+# Start dev stack (with host ports)
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.dev.yml up -d
+
+# Start production stack
+docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml up -d
 
 # Wait for all services healthy
 bash scripts/wait-healthy.sh
 
 # Tail logs
-docker compose -f infra/docker-compose.yml logs -f
+docker compose -f infra/docker-compose.yml logs -f tryn-gate
 
 # Run unit tests
 pip install -r tests/requirements.txt
-pytest tests/unit/infra/ -v
+pytest tests/unit/ -v
 
 # Run a one-off command in a service
 docker compose -f infra/docker-compose.yml exec postgres psql -U tryn -d tryndb
@@ -131,27 +321,19 @@ docker compose -f infra/docker-compose.yml down
 
 # Tear down AND remove volumes (full reset)
 docker compose -f infra/docker-compose.yml down -v
+
+# Security scan (local)
+bash scripts/security-scan.sh
+
+# Verify audit log integrity
+bash scripts/verify-audit-log.sh
 ```
 
 ---
 
-## What's NOT in Phase 1
+## Windows Notes
 
-Per the master doc's phase plan, these ship in later phases:
-
-- **Phase 2** — Tryn-Gate agent (LangGraph, semantic intent firewall, collusion detection, mTLS)
-- **Phase 3** — Tryn-Heal agent (NetworkX graph observer, surgical fix, queue rerouting)
-- **Phase 4** — Causal fabric (Redpanda producer/consumer wiring)
-- **Phase 5** — Tryn UI React app, full Grafana dashboards
-- **Phase 6** — Offline mode (Ollama, air-gap scripts)
-- **Phase 7** — `tryn` CLI (install, start, stop, status, logs, reset, etc.)
-- **Phase 8** — Security hardening (pip-audit, trivy, TOTP, network policy)
-
----
-
-## Windows notes
-
-See [docs/windows.md](docs/windows.md) for Docker Desktop WSL2 setup and Git Bash usage.
+See [docs/windows.md](docs/windows.md) for Docker Desktop WSL2 setup, `vm.max_map_count`, and Git Bash usage.
 
 ---
 

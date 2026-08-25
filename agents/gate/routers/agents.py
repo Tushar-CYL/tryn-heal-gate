@@ -14,13 +14,13 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
-from embedding import encode
-from schemas import (
+from gate.embedding import encode
+from gate.schemas import (
     AgentProfileResponse,
     RegisterAgentRequest,
     RegisterAgentResponse,
 )
-from services import postgres, qdrant, vault
+from gate.services import postgres, qdrant, vault
 
 
 log = logging.getLogger("gate.routers.agents")

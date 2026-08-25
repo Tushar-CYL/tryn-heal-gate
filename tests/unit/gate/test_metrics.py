@@ -6,10 +6,10 @@ Verifies that:
   * The custom Gate metrics series are registered (Counter/Histogram).
   * Helpers in services/metrics.py bump the right counters.
 
-The conftest in tests/unit/gate/ adds an autouse fixture that pins
-sys.path to gate's directory and purges any cached modules that came
-from heal's directory. The ``gate_metrics`` and ``gate_app`` fixtures
-defined here just import the modules under the right path.
+Imports are package-qualified (``gate.services.metrics``, ``gate.main``) and
+``agents/`` is on sys.path via pytest.ini (pythonpath=agents), so gate and
+heal never collide on bare module names. The fixtures below just import the
+modules directly.
 """
 
 from __future__ import annotations
@@ -21,34 +21,15 @@ from fastapi.testclient import TestClient
 @pytest.fixture
 def gate_metrics():
     """Yield gate's services.metrics module."""
-    _pin_gate_path()
-    from services import metrics  # noqa: F401  -- gate's services package
+    from gate.services import metrics  # noqa: F401  -- gate's services package
 
     return metrics
-
-
-def _pin_gate_path() -> None:
-    """Make gate's directory win bare-name imports for THIS test."""
-    import sys
-    from pathlib import Path
-
-    GATE_DIR = str((Path(__file__).resolve().parents[3] / "agents" / "gate"))
-    HEAL_DIR = str((Path(__file__).resolve().parents[3] / "agents" / "heal"))
-    for mod in list(sys.modules):
-        mod_obj = sys.modules.get(mod)
-        mod_file = getattr(mod_obj, "__file__", None) or ""
-        if mod_file.startswith(HEAL_DIR):
-            sys.modules.pop(mod, None)
-    while GATE_DIR in sys.path:
-        sys.path.remove(GATE_DIR)
-    sys.path.insert(0, GATE_DIR)
 
 
 @pytest.fixture
 def gate_app():
     """Yield gate's FastAPI app."""
-    _pin_gate_path()
-    from main import app  # noqa: F401  -- gate's main
+    from gate.main import app  # noqa: F401  -- gate's main
 
     return app
 

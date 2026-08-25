@@ -19,7 +19,7 @@ from typing import Any, Optional
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from services import postgres as _pg
+from heal.services import postgres as _pg
 
 
 log = logging.getLogger("heal.routers.components")

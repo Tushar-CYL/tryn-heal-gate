@@ -19,37 +19,14 @@ memory) BEFORE importing anything from ``agents.heal``, because
 
 from __future__ import annotations
 
-import os
-import sys
 import uuid
-from pathlib import Path
 
 import pytest
 
 
-# Host-side endpoints (mirror the docker-compose host port mappings).
-HOST_ENV = {
-    "PG_HOST": "127.0.0.1",
-    "REDIS_HOST": "127.0.0.1",
-    "QDRANT_HOST": "127.0.0.1",
-    "ELASTICSEARCH_URL": "http://127.0.0.1:9200",
-    "LITELLM_URL": "http://127.0.0.1:4000",
-    "VAULT_URL": "http://127.0.0.1:8200",
-    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4317",
-    "REDPANDA_BROKER": "127.0.0.1:9092",
-}
-for _k, _v in HOST_ENV.items():
-    os.environ.setdefault(_k, _v)
-
-
-HERE = Path(__file__).resolve().parent
-REPO_ROOT = HERE.parents[2]
-HEAL_DIR = REPO_ROOT / "agents" / "heal"
-GATE_DIR = REPO_ROOT / "agents" / "gate"
-AGENTS_DIR = REPO_ROOT / "agents"
-for p in (HEAL_DIR, GATE_DIR, AGENTS_DIR):
-    if str(p) not in sys.path:
-        sys.path.append(str(p))
+# `agents/` is on sys.path via pytest.ini (pythonpath=agents), so `heal` imports
+# as a package. Host-loopback env is set by the top-level tests/unit/conftest.py
+# before any agent import. No per-suite sys.path surgery needed anymore.
 
 
 @pytest.fixture
@@ -60,7 +37,7 @@ def unique_id() -> str:
 @pytest.fixture
 def cleanup_component():
     """Yield a list; tests append component_ids to delete afterwards."""
-    from services import postgres as _pg
+    from heal.services import postgres as _pg
     ids: list[str] = []
     yield ids
     for cid in ids:
@@ -74,7 +51,7 @@ def cleanup_component():
 @pytest.fixture
 def cleanup_queue():
     """Drop any Redis isolation queues created during the test."""
-    from services import redis_client as _r
+    from heal.services import redis_client as _r
     yield
     try:
         client = _r._c()
@@ -88,7 +65,7 @@ def cleanup_queue():
 @pytest.fixture
 def cleanup_healing_records():
     """Yield a list; tests append healing_ids to delete afterwards."""
-    from services import postgres as _pg
+    from heal.services import postgres as _pg
     ids: list[str] = []
     yield ids
     for hid in ids:

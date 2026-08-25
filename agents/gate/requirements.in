@@ -1,0 +1,28 @@
+# Human-edited source of truth for Tryn-Gate dependencies.
+# The pinned lock (requirements.txt) is generated from this via:
+#   pip-compile --resolver=backtracking agents/gate/requirements.in
+# (run in a python:3.12-slim container so it matches the runtime image).
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+langgraph
+langchain-core
+psycopg2-binary
+redis
+qdrant-client
+hvac
+httpx
+confluent-kafka
+openai
+onnxruntime
+huggingface-hub
+numpy
+opentelemetry-api
+opentelemetry-sdk
+opentelemetry-exporter-otlp-proto-grpc
+opentelemetry-instrumentation-fastapi
+prometheus-client==0.20.0
+python-json-logger
+cryptography>=42.0.0
+slack-sdk

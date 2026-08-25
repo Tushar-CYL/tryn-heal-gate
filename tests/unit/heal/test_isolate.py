@@ -12,8 +12,8 @@ import uuid
 
 import pytest
 
-from agent import node_isolate
-from services import redis_client
+from heal.agent import node_isolate
+from heal.services import redis_client
 
 
 @pytest.mark.usefixtures("cleanup_queue")

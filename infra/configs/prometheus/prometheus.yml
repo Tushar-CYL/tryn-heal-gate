@@ -1,13 +1,21 @@
-# Prometheus configuration for Tryn-Observed (Phase 1)
-# Scrapes the infrastructure services. Agent targets (tryn-gate, tryn-heal)
-# are added in Phases 2/3 — the placeholders below will fail silently until then.
+# Prometheus configuration for Tryn-Observed (Production)
+# Scrapes infrastructure services and both agents.
+# Mounted at /etc/prometheus/prometheus.yml in tryn-prometheus container.
 
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
   external_labels:
     cluster: tryn-observed
-    phase: foundation
+    environment: production
+
+# -----------------------------------------------------------------------------
+# Alertmanager (if deployed separately)
+# -----------------------------------------------------------------------------
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ["alertmanager:9093"]
 
 # -----------------------------------------------------------------------------
 # Scrape targets
@@ -23,14 +31,14 @@ scrape_configs:
     static_configs:
       - targets: ["otel-collector:8889"]
 
-  # Tryn-Gate (Phase 2)
+  # Tryn-Gate
   - job_name: tryn-gate
     metrics_path: /metrics
     static_configs:
       - targets: ["tryn-gate:8000"]
         labels: { service: gate }
 
-  # Tryn-Heal (Phase 3)
+  # Tryn-Heal
   - job_name: tryn-heal
     metrics_path: /metrics
     static_configs:
@@ -49,8 +57,31 @@ scrape_configs:
     static_configs:
       - targets: ["grafana:3000"]
 
-  # Keycloak exposes metrics on /metrics/ (real endpoint in Phase 8 hardening)
+  # Keycloak exposes metrics
   - job_name: keycloak
     metrics_path: /metrics
     static_configs:
       - targets: ["keycloak:8080"]
+
+  # Elasticsearch (via exporter if deployed, or direct)
+  # - job_name: elasticsearch
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets: ["elasticsearch-exporter:9114"]
+
+  # PostgreSQL (via exporter if deployed)
+  # - job_name: postgres
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets: ["postgres-exporter:9187"]
+
+  # Redis (via exporter if deployed)
+  # - job_name: redis
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets: ["redis-exporter:9121"]
+
+  # Node Exporter (host metrics) — deploy as DaemonSet in K8s
+  # - job_name: node
+  #   static_configs:
+  #     - targets: ["node-exporter:9100"]

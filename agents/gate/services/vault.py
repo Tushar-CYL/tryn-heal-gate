@@ -17,7 +17,7 @@ from typing import Optional
 
 import hvac
 
-from config import SETTINGS
+from gate.config import SETTINGS
 
 
 log = logging.getLogger("gate.vault")

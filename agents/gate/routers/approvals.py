@@ -28,15 +28,15 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from observability import current_trace_id_hex
-from schemas import ApproveRequest, ApproveResponse, RejectRequest
-from services import audit, postgres, redis_client
-from services.approval_tokens import (
+from gate.observability import current_trace_id_hex
+from gate.schemas import ApproveRequest, ApproveResponse, RejectRequest
+from gate.services import audit, postgres, redis_client
+from gate.services.approval_tokens import (
     burn_token,
     is_configured,
     verify_approval_token,
 )
-from fabric import publisher
+from gate.fabric import publisher
 
 
 log = logging.getLogger("gate.routers.approvals")
@@ -252,7 +252,7 @@ def _do_signed_decision(
     # synthetic "email-link" tag so the audit log still has attribution.
     owner = session.get("owner_email") or ""
     if not owner:
-        from services.notifier import _approver_emails  # local import to avoid cycle
+        from gate.services.notifier import _approver_emails  # local import to avoid cycle
         seeds = _approver_emails()
         owner = seeds[0] if seeds else "email-link:unknown"
     approver_email = f"email-link:{owner}"

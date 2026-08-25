@@ -10,8 +10,8 @@ import uuid
 
 import pytest
 
-from agent import node_drain
-from services import redis_client
+from heal.agent import node_drain
+from heal.services import redis_client
 
 
 @pytest.mark.usefixtures("cleanup_queue")

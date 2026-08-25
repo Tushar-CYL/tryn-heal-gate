@@ -12,9 +12,9 @@ import uuid
 
 import pytest
 
-from agent import node_query_graph
-from graph import DependencyGraph, save_to_cache
-from services import redis_client
+from heal.agent import node_query_graph
+from heal.graph import DependencyGraph, save_to_cache
+from heal.services import redis_client
 
 
 @pytest.mark.usefixtures("cleanup_queue")

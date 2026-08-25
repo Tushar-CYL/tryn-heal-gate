@@ -63,8 +63,9 @@ class Settings:
     # Set by docker-compose: "groq" in dev, "ollama" in offline mode.
     litellm_provider: str = os.environ.get("LITELLM_PROVIDER", "groq")
 
-    # Vault (shared)
-    vault_url: str = os.environ.get("VAULT_URL", "http://vault:8200")
+    # Vault (shared) — accept VAULT_ADDR (Vault's own convention, set by
+    # compose) and fall back to the legacy VAULT_URL, then the dev default.
+    vault_url: str = os.environ.get("VAULT_ADDR", os.environ.get("VAULT_URL", "http://vault:8200"))
     vault_token: str = os.environ.get("VAULT_TOKEN", "tryn-dev-root-token")
 
     # OTel
@@ -88,3 +89,34 @@ class Settings:
 
 
 SETTINGS = Settings()
+
+
+# Dev-default sentinels that must never survive into production. Keep in sync
+# with the defaults above.
+_DEV_SECRET_DEFAULTS: dict[str, str] = {
+    "pg_password": "tryn_dev_password_change_me",
+    "vault_token": "tryn-dev-root-token",
+    "litellm_api_key": "sk-tryn-litellm-dev",
+    "elasticsearch_password": "tryn_dev_es_password_change_me",
+}
+
+
+def validate_production(settings: Settings = SETTINGS) -> None:
+    """Fail fast if a production deploy is still running on dev secrets.
+
+    Only enforced when TRYN_ENV=production, so dev/test runs with the baked
+    defaults are unaffected. Called from the FastAPI startup event.
+    """
+    if os.environ.get("TRYN_ENV", "").lower() != "production":
+        return
+    leaked = [
+        name
+        for name, dev_value in _DEV_SECRET_DEFAULTS.items()
+        if getattr(settings, name) == dev_value
+    ]
+    if leaked:
+        raise RuntimeError(
+            "TRYN_ENV=production but these secrets are still at their dev "
+            f"defaults: {', '.join(sorted(leaked))}. Set them via .env / Vault "
+            "before deploying."
+        )

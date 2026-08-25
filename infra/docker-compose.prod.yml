@@ -1,0 +1,599 @@
+# Tryn-Observed — Production Compose Override
+#
+# This file overrides docker-compose.yml for production deployments.
+# It MUST be used with: docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml
+#
+# Key differences from dev:
+#   - Vault runs in production mode (no -dev flag, requires init/unseal via scripts/init-vault.sh)
+#   - All default passwords removed — MUST be provided via .env or Docker secrets
+#   - Resource limits on all services
+#   - Logging drivers configured
+#   - No host ports on internal services (enforced by security-scan.yml)
+#   - TLS certs from Vault/CA (not self-signed dev certs)
+#   - Healthchecks enabled for all services
+#   - Restart policies: unless-stopped
+#   - Non-root users where supported
+#
+# Usage:
+#   1. Copy .env.example to .env and fill in ALL values (no defaults!)
+#   2. Run scripts/generate-certs.sh --self-signed tryn.example.com  (or use real CA certs)
+#   3. docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml up -d
+#   4. bash scripts/init-vault.sh  (initializes Vault, bootstraps AppRole)
+#   5. bash scripts/verify-all-phases.sh
+
+services:
+  # ---------------------------------------------------------------------------
+  # Data plane — production hardening
+  # ---------------------------------------------------------------------------
+
+  postgres:
+    # Remove default password — MUST come from .env POSTGRES_PASSWORD
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+    # No host ports — internal only (security.md control #12)
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  redis:
+    # Require password in production — set REDIS_PASSWORD in .env
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  qdrant:
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  elasticsearch:
+    # Production: use proper certs from Vault/CA, not dev self-signed
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:- -Xms1g -Xmx1g}
+      # Ensure security stays enabled
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "true"
+      xpack.security.transport.ssl.enabled: "true"
+    # Use production certs mounted from Vault or cert-manager
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+      - ./configs/elasticsearch/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml:ro
+      - ./configs/elasticsearch/certs:/usr/share/elasticsearch/config/certs:ro
+    # Internal only — reached by heal/kibana/grafana over the internal network.
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '4'
+          memory: 4G
+        reservations:
+          cpus: '1'
+          memory: 1G
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  vault:
+    # PRODUCTION MODE — no -dev flag. Requires operator init + unseal.
+    # Run scripts/init-vault.sh after first boot to initialize and unseal.
+    command:
+      - "server"
+      - "-config=/vault/config/vault.hcl"
+    cap_add:
+      - IPC_LOCK
+    environment:
+      VAULT_ADDR: http://127.0.0.1:8200
+      # VAULT_DEV_ROOT_TOKEN_ID removed — production uses unseal keys + root token from init
+    volumes:
+      - vault_data:/vault/file
+      - ./configs/vault/vault.hcl:/vault/config/vault.hcl:ro
+    # No host port — internal only (security.md control #12)
+    expose:
+      - "8200"
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  opa:
+    ports: !reset []
+    expose:
+      - "8181"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  redpanda:
+    # Single internal listener only — no external port
+    command:
+      - redpanda
+      - start
+      - --kafka-addr=INTERNAL://0.0.0.0:9092
+      - --advertise-kafka-addr=INTERNAL://redpanda:9092
+      - --smp=2
+      - --memory=2G
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --node-id=0
+      - --check=false
+      - --mode=dev-container  # Remove in true multi-node prod
+    ports: !reset []
+    expose:
+      - "9092"
+      - "9644"
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 3G
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  prometheus:
+    # Internal only — queried by Grafana over the internal network.
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  otel-collector:
+    # Internal only — gate/heal push OTLP over the internal network. If you
+    # need to ingest telemetry from outside the stack, front it with a
+    # dedicated TLS-terminated ingress rather than a raw host port.
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  litellm:
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      LITELLM_LOG: WARN
+      LITELLM_PROVIDER: ${LITELLM_PROVIDER:-groq}
+    # Internal only — called by gate/heal over the internal network.
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # ---------------------------------------------------------------------------
+  # Tryn-Gate — production
+  # ---------------------------------------------------------------------------
+  tryn-gate:
+    environment:
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: ${POSTGRES_USER}
+      PG_PASSWORD: ${POSTGRES_PASSWORD}
+      PG_DB: ${POSTGRES_DB}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: "6333"
+      OPA_URL: http://opa:8181
+      REDPANDA_BROKER: redpanda:9092
+      REDPANDA_TOPIC_DECISIONS: tryn.gate.decisions
+      REDPANDA_TOPIC_FLAGS: tryn.gate.flags
+      REDPANDA_TOPIC_RESOLUTIONS: tryn.heal.resolutions
+      REDPANDA_TOPIC_DEGRADED: tryn.heal.degraded
+      REDPANDA_TOPIC_CAUSAL: tryn.causal.signals
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN}  # AppRole token, not root token
+      LITELLM_URL: http://litellm:4000
+      LITELLM_API_KEY: ${LITELLM_MASTER_KEY}
+      LITELLM_PROVIDER: ${LITELLM_PROVIDER:-groq}
+      LITELLM_MODEL: tryn-default
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: tryn-gate
+      # Plaintext OTLP over the internal-only network; flip to "false" once
+      # the collector terminates TLS.
+      OTEL_EXPORTER_OTLP_INSECURE: ${OTEL_EXPORTER_OTLP_INSECURE:-true}
+      TRYN_ENV: production
+      LOG_LEVEL: INFO
+      LOG_FORMAT: json
+      LLM_ENABLED: "true"
+      RATE_LIMIT_ENABLED: "true"
+      RATE_LIMIT_PER_MINUTE: "600"
+      RATE_LIMIT_FAIL_CLOSED: "true"  # Production: fail closed
+      APPROVER_EMAILS: ${APPROVER_EMAILS}
+      TRYN_APPROVAL_SECRET: ${TRYN_APPROVAL_SECRET}
+      TRYN_PUBLIC_URL: ${TRYN_PUBLIC_URL}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      SMTP_FROM: ${SMTP_FROM}
+      SMTP_TLS: ${SMTP_TLS:-true}
+      # Phase 11 — mTLS enforcement (set to "true" when using nginx.mtls.conf)
+      TRYN_REQUIRE_MTLS: ${TRYN_REQUIRE_MTLS:-false}
+    # Internal only — public traffic arrives via nginx /api/gate/*.
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # ---------------------------------------------------------------------------
+  # Tryn-Heal — production
+  # ---------------------------------------------------------------------------
+  tryn-heal:
+    environment:
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: ${POSTGRES_USER}
+      PG_PASSWORD: ${POSTGRES_PASSWORD}
+      PG_DB: ${POSTGRES_DB}
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: "6333"
+      ELASTICSEARCH_URL: https://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: ${ELASTICSEARCH_USERNAME:-elastic}
+      ELASTICSEARCH_PASSWORD: ${ELASTIC_PASSWORD}
+      ELASTICSEARCH_VERIFY_CERTS: "true"  # Production: verify certs
+      ELASTICSEARCH_LOGS_INDEX: tryn-pipeline-events
+      ELASTICSEARCH_TRACES_INDEX: tryn-otel-spans
+      REDPANDA_BROKER: redpanda:9092
+      REDPANDA_TOPIC_FAILURES: tryn.pipeline.failures
+      REDPANDA_TOPIC_RESOLUTIONS: tryn.heal.resolutions
+      REDPANDA_TOPIC_DEGRADED: tryn.heal.degraded
+      REDPANDA_TOPIC_CAUSAL: tryn.causal.signals
+      REDPANDA_TOPIC_FLAGS: tryn.gate.flags
+      REDPANDA_TOPIC_DECISIONS: tryn.gate.decisions
+      LITELLM_URL: http://litellm:4000
+      LITELLM_API_KEY: ${LITELLM_MASTER_KEY}
+      LITELLM_PROVIDER: ${LITELLM_PROVIDER:-groq}
+      LITELLM_MODEL: tryn-default
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN}  # AppRole token
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SERVICE_NAME: tryn-heal
+      OTEL_EXPORTER_OTLP_INSECURE: ${OTEL_EXPORTER_OTLP_INSECURE:-true}
+      HEAL_OBSERVER_AUTOSTART: "1"
+      HEAL_FABRIC_AUTOSTART: "1"
+      TRYN_ENV: production
+      LOG_LEVEL: INFO
+      LOG_FORMAT: json
+      RATE_LIMIT_ENABLED: "true"
+      RATE_LIMIT_PER_MINUTE: "600"
+      RATE_LIMIT_FAIL_CLOSED: "true"  # Production: fail closed
+    # Internal only — public traffic arrives via nginx /api/heal/*.
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # ---------------------------------------------------------------------------
+  # UI plane — production
+  # ---------------------------------------------------------------------------
+
+  keycloak:
+    # Production: use external DB, proper certs, clustering
+    command: ["start", "--optimized"]
+    environment:
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_HEALTH_ENABLED: "true"
+      KC_DB: postgres
+      KC_DB_URL_DATABASE: ${POSTGRES_DB}
+      KC_DB_URL_HOST: postgres
+      KC_DB_URL_PORT: "5432"
+      KC_DB_USERNAME: ${POSTGRES_USER}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./configs/keycloak/realm-export.json:/opt/keycloak/data/import/tryn-realm.json:ro
+      - keycloak_data:/opt/keycloak/data
+    expose:
+      - "8080"
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  grafana:
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_PROTOCOL: https
+      GF_SERVER_CERT_FILE: /etc/grafana/certs/grafana.crt
+      GF_SERVER_CERT_KEY: /etc/grafana/certs/grafana.key
+      ELASTICSEARCH_USERNAME: ${ELASTICSEARCH_USERNAME:-elastic}
+      ELASTICSEARCH_PASSWORD: ${ELASTIC_PASSWORD}
+    volumes:
+      - ./configs/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./configs/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./configs/grafana/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ./configs/elasticsearch/certs:/etc/grafana/certs:ro
+      - grafana_data:/var/lib/grafana
+    # Internal only — reached via nginx /grafana/.
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  kibana:
+    environment:
+      ELASTICSEARCH_HOSTS: https://elasticsearch:9200
+      ELASTICSEARCH_USERNAME: ${KIBANA_ELASTICSEARCH_USERNAME:-kibana_system}
+      ELASTICSEARCH_PASSWORD: ${KIBANA_ELASTICSEARCH_PASSWORD}
+      KIBANA_ELASTICSEARCH_USERNAME: ${KIBANA_ELASTICSEARCH_USERNAME:-kibana_system}
+      KIBANA_ELASTICSEARCH_PASSWORD: ${KIBANA_ELASTICSEARCH_PASSWORD}
+      KIBANA_SERVER_SSL_ENABLED: "true"
+      KIBANA_SERVER_SSL_CERTIFICATE: /usr/share/kibana/config/certs/kibana.crt
+      KIBANA_SERVER_SSL_KEY: /usr/share/kibana/config/certs/kibana.key
+    volumes:
+      - kibana_data:/usr/share/kibana/data
+      - ./configs/kibana/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
+      - ./configs/elasticsearch/certs:/usr/share/kibana/config/certs:ro
+    # Internal only — reached via nginx /kibana/.
+    ports: !reset []
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  nginx:
+    volumes:
+      - ./configs/nginx/nginx.conf:/etc/nginx/conf.d/tryn.conf:ro
+      - ./configs/nginx/nginx.conf-disable:/etc/nginx/conf.d/default.conf:ro
+      - ./configs/nginx/certs:/etc/nginx/certs:ro
+    ports:
+      - "80:80"
+      - "443:443"
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # ---------------------------------------------------------------------------
+  # Scheduler — production (runs Vault rotation + audit HMAC)
+  # ---------------------------------------------------------------------------
+  tryn-scheduler:
+    image: alpine:3.19
+    container_name: tryn-scheduler
+    restart: unless-stopped
+    networks:
+      - tryn-internal
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_TOKEN}
+      VAULT_CONTAINER: tryn-vault
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      QDRANT_HOST: qdrant
+      QDRANT_PORT: "6333"
+      AUDIT_HMAC_KEY_PATH: secret/tryn/audit/hmac_key
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      # Paths resolve relative to this compose file's dir (infra/), so the
+      # scripts dir is one level up and the crontab is under ./scheduler/.
+      - ../scripts:/scripts:ro
+      - ./scheduler/crontab.txt:/etc/crontabs/root:ro
+      - tryn_backups:/backups
+      # rotate-vault-secrets.sh uses `docker exec`/`docker restart`, so the
+      # scheduler needs the Docker socket. This grants it host-level Docker
+      # access — keep the scheduler image and crontab tightly controlled.
+      - /var/run/docker.sock:/var/run/docker.sock
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        apk add --no-cache bash curl docker-cli postgresql-client python3 py3-requests >/dev/null
+        if [ ! -x /usr/local/bin/supercronic ]; then
+          curl -fsSL -o /usr/local/bin/supercronic \
+            https://github.com/aptible/supercronic/releases/download/v0.2.33/supercronic-linux-amd64
+          chmod +x /usr/local/bin/supercronic
+        fi
+        echo "[tryn-scheduler] starting supercronic"
+        exec supercronic /etc/crontabs/root
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  tryn-internal:
+    name: tryn-internal
+    driver: bridge
+    # Production: enable driver options for better isolation
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "true"
+      com.docker.network.bridge.enable_ip_masquerade: "true"
+
+# =============================================================================
+# Volumes
+# =============================================================================
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  qdrant_data:
+    driver: local
+  es_data:
+    driver: local
+  vault_data:
+    driver: local
+  redpanda_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  keycloak_data:
+    driver: local
+  grafana_data:
+    driver: local
+  kibana_data:
+    driver: local
+  tryn_backups:
+    driver: local

@@ -1,53 +1,82 @@
 # =============================================================================
-# Tryn-Gate — Phase 2 service image
+# Tryn-Gate — Phase 2 service image (Production Hardened)
 # FastAPI + LangGraph agent for access request mediation.
+# Multi-stage build for minimal attack surface.
 # =============================================================================
 
-FROM python:3.12-slim AS base
+# ---- Build stage ------------------------------------------------------------
+FROM python:3.12-slim AS builder
 
-# System deps for psycopg2-binary (libpq), confluent-kafka (librdkafka via
-# wheel — wheel has no system deps), and onnxruntime.
+# Install build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        curl libpq5 ca-certificates \
+        build-essential \
+        curl \
+        libpq-dev \
+        pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Build context is the repo root (see infra/docker-compose.yml).
-# We COPY agents/gate/* into /app/agents/gate/ so the absolute imports
-# `from agents.gate.X` (used by the fabric publishers/consumers) resolve
-# correctly. The bare-name imports inside gate's source (``from middleware``,
-# ``from config``, ``from routers``) are resolved by also putting
-# /app/agents/gate on PYTHONPATH, mirroring how the test conftest runs
-# gate on the host.
+# Copy requirements first for better cache
 COPY agents/gate/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
-# Copy the whole agents/ tree first so agents/__init__.py and the
-# per-agent __init__.py files land at /app/agents/{gate,heal}/ — that
-# makes `agents.gate.X` importable as a real package inside the image.
-# The Phase 8 fabric files use absolute imports `from agents.gate.config
-# import SETTINGS` so they can survive Docker's top-level `fabric`
-# loading pattern.
-COPY agents /app/agents
 
-ENV PYTHONPATH=/app:/app/agents/gate:/app/agents
+# Install Python deps to /app/.venv (virtual env)
+RUN python -m venv /app/.venv \
+    && /app/.venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /app/.venv/bin/pip install --no-cache-dir -r /app/requirements.txt
 
-# Best-effort BAAI/bge-m3 download — falls back to the hash encoder if offline.
-# The OnnxEncoder checks for the file at startup; absence is non-fatal.
+# Download embedding model (BAAI/bge-m3) — best effort
 ARG HUGGINGFACE_MODEL=BAAI/bge-m3
-RUN python -c "from huggingface_hub import snapshot_download; \
+RUN /app/.venv/bin/python -c "from huggingface_hub import snapshot_download; \
         snapshot_download(repo_id='${HUGGINGFACE_MODEL}', local_dir='/app/models/hf-bge-m3')" \
     2>/dev/null || echo "huggingface download skipped (offline build) — hash encoder will be used"
 
+# Copy source code
+COPY agents /app/agents
+
+
+# ---- Runtime stage ----------------------------------------------------------
+FROM python:3.12-slim AS runtime
+
+# System deps for psycopg2-binary (libpq), confluent-kafka (librdkafka via
+# wheel — wheel has no system deps), and onnxruntime.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libpq5 \
+        ca-certificates \
+        curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean
+
+# Create non-root user
+RUN groupadd -r tryn && useradd -r -g tryn -d /app -s /sbin/nologin tryn
+
+WORKDIR /app
+
+# Copy virtual env from builder
+COPY --from=builder /app/.venv /app/.venv
+
+# Copy source code from builder
+COPY --from=builder /app/agents /app/agents
+COPY --from=builder /app/models /app/models
+
+# Set PATH to use venv
+ENV PATH="/app/.venv/bin:$PATH"
+ENV PYTHONPATH=/app/agents
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+
+# Drop privileges
+USER tryn
+
 EXPOSE 8000
 
-# Healthcheck uses /gate/health — the conftest already requires this.
-HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=20s \
+# Healthcheck — uses /gate/health endpoint
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=30s \
     CMD curl -fs http://localhost:8000/gate/health || exit 1
 
-# Run uvicorn from /app/agents/gate so the entrypoint module name is
-# just `main` (matching the bare-name import style used throughout
-# agents/gate/), not `agents.gate.main` which would require gate to be
-# fully importable as a package and break the flat layout.
-WORKDIR /app/agents/gate
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--log-level", "info"]
+# Run from /app/agents (on PYTHONPATH) so `gate` is a proper package and the
+# entrypoint is `gate.main:app`. Imports throughout the code are now
+# package-qualified (`from gate.services import ...`), so there is no bare-name
+# collision with the heal package.
+WORKDIR /app/agents
+CMD ["uvicorn", "gate.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--log-level", "info"]

@@ -10,11 +10,14 @@
 
 set -uo pipefail
 
-PG_HOST="${POSTGRES_HOST:-tryn-postgres}"
+# Defaults match the compose stack (service name `postgres`, db `tryndb`).
+# The scheduler container passes these explicitly via env; the defaults only
+# apply when the script is run by hand.
+PG_HOST="${POSTGRES_HOST:-postgres}"
 PG_PORT="${POSTGRES_PORT:-5432}"
 PG_USER="${POSTGRES_USER:-tryn}"
-PG_PASSWORD="${POSTGRES_PASSWORD:-tryn}"
-PG_DB="${POSTGRES_DB:-tryn}"
+PG_PASSWORD="${POSTGRES_PASSWORD:-tryn_dev_password_change_me}"
+PG_DB="${POSTGRES_DB:-tryndb}"
 VAULT_URL="${VAULT_ADDR:-http://tryn-vault:8200}"
 HMAC_KEY_PATH="${AUDIT_HMAC_KEY_PATH:-secret/tryn/audit/hmac_key}"
 

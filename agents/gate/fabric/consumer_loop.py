@@ -29,7 +29,7 @@ import threading
 import time
 from typing import Any, Optional
 
-from agents.gate.config import SETTINGS
+from gate.config import SETTINGS
 
 from . import consumer, signal_handlers, signal_state
 
@@ -149,7 +149,7 @@ class FabricConsumerLoop:
             log.warning("collusion flag %s arrived with empty agents_involved", flag_id)
             return
         try:
-            from services import postgres
+            from gate.services import postgres
         except ImportError:
             postgres = None  # type: ignore[assignment]
         suspended = []
