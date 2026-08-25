@@ -21,6 +21,15 @@ def register(app: typer.Typer) -> None:
     def status(
         json_output: bool = typer.Option(False, "--json", help="Emit JSON instead of a table."),
     ) -> None:
+        # Read-only command: don't abort if the daemon is wedged, just warn
+        # and show best-effort output (HTTP probes may still work).
+        ok, detail = docker_utils.daemon_ok()
+        if not ok:
+            console.print(
+                f"[yellow]Docker daemon not responding ({detail}). "
+                "Showing best-effort status — restart Docker manually if this persists "
+                "(see docs/docker-reliability.md).[/yellow]"
+            )
         if json_output:
             _print_json()
             return

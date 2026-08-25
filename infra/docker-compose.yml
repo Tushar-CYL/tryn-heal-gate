@@ -6,6 +6,31 @@
 # layered on via docker-compose.prod.yml.
 # =============================================================================
 
+# -----------------------------------------------------------------------------
+# Reusable anchors (YAML merge keys — supported by Compose v2).
+# -----------------------------------------------------------------------------
+# Daemon-friendly healthcheck cadence. Frequent in-container healthchecks each
+# spawn a Docker API call; on Windows they flood the //./pipe named pipe and
+# can wedge the whole daemon (the documented root cause of past outages — see
+# the Kibana note below). These defaults poll INFREQUENTLY (every 30s) with a
+# generous start_period so the daemon stays responsive during the boot storm.
+# Per-service blocks override `test` and, where a service is slow to boot,
+# `start_period`.
+x-healthcheck: &hc
+  interval: 30s
+  timeout: 10s
+  retries: 5
+  start_period: 40s
+
+# Bounded logging so container logs can never fill the disk (a silent cause of
+# daemon instability in long-running dev sessions). The prod overlay sets the
+# same limits; defining them here protects dev/base runs too.
+x-logging: &logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
 
   # ---------------------------------------------------------------------------
@@ -37,11 +62,9 @@ services:
           cpus: '0.5'
           memory: 512M
     healthcheck:
+      <<: *hc
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tryn} -d ${POSTGRES_DB:-tryndb}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
+    logging: *logging
     restart: unless-stopped
 
   redis:
@@ -65,11 +88,9 @@ services:
           cpus: '0.25'
           memory: 128M
     healthcheck:
+      <<: *hc
       test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 5s
+    logging: *logging
     restart: unless-stopped
 
   qdrant:
@@ -95,13 +116,11 @@ services:
     # (which the base image does have) using /dev/tcp + a tiny HTTP request.
     # CMD-SHELL in compose runs sh -c, but bash's /dev/tcp isn't in dash.
     healthcheck:
+      <<: *hc
       test:
         - "CMD-SHELL"
         - "bash -c 'exec 3<>/dev/tcp/localhost/6333 && printf \"GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && grep -q HTTP <&3'"
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
+    logging: *logging
     restart: unless-stopped
 
   elasticsearch:
@@ -149,11 +168,10 @@ services:
       # and requires auth, so the healthcheck moves to HTTPS + basic
       # auth. The dev cert is self-signed so we use -k. Production uses
       # a CA-signed cert and drops -k.
+      <<: *hc
       test: ["CMD-SHELL", "curl -kfs -u elastic:${ELASTIC_PASSWORD:-tryn_dev_es_password_change_me} https://localhost:9200/_cluster/health || exit 1"]
-      interval: 15s
-      timeout: 10s
-      retries: 10
-      start_period: 60s
+      start_period: 120s
+    logging: *logging
     restart: unless-stopped
 
   vault:
@@ -179,11 +197,9 @@ services:
     networks:
       - tryn-internal
     healthcheck:
+      <<: *hc
       test: ["CMD", "vault", "status"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
+    logging: *logging
     restart: unless-stopped
 
   opa:
@@ -208,6 +224,7 @@ services:
     # scripts/verify-phase1.sh (curl http://localhost:8181/health).
     healthcheck:
       disable: true
+    logging: *logging
     restart: unless-stopped
 
   redpanda:
@@ -247,11 +264,10 @@ services:
           cpus: '0.5'
           memory: 1G
     healthcheck:
+      <<: *hc
       test: ["CMD", "rpk", "cluster", "health"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 15s
+      start_period: 45s
+    logging: *logging
     restart: unless-stopped
 
   prometheus:
@@ -279,11 +295,9 @@ services:
           cpus: '0.5'
           memory: 512M
     healthcheck:
+      <<: *hc
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
+    logging: *logging
     restart: unless-stopped
 
   otel-collector:
@@ -319,6 +333,7 @@ services:
     # Health is asserted from the host by scripts/verify-phase1.sh (curl :13133/).
     healthcheck:
       disable: true
+    logging: *logging
     restart: unless-stopped
 
   litellm:
@@ -350,13 +365,12 @@ services:
     healthcheck:
       # LiteLLM's image ships no wget/curl/nc. Probe via bash /dev/tcp
       # (CMD-SHELL runs sh -c, which doesn't support /dev/tcp — invoke bash).
+      <<: *hc
       test:
         - "CMD-SHELL"
         - "bash -c 'exec 3<>/dev/tcp/localhost/4000 && printf \"GET /health/readiness HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && grep -q \"HTTP/1.1 200\" <&3'"
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
+      start_period: 60s
+    logging: *logging
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
@@ -437,11 +451,10 @@ services:
       litellm:
         condition: service_healthy
     healthcheck:
+      <<: *hc
       test: ["CMD-SHELL", "python -c \"import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/gate/health',timeout=3); sys.exit(0 if r.status==200 else 1)\""]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
+      start_period: 60s
+    logging: *logging
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
@@ -528,11 +541,10 @@ services:
       litellm:
         condition: service_healthy
     healthcheck:
+      <<: *hc
       test: ["CMD-SHELL", "python -c \"import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8001/heal/health',timeout=3); sys.exit(0 if r.status==200 else 1)\""]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
+      start_period: 60s
+    logging: *logging
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------
@@ -559,11 +571,10 @@ services:
     networks:
       - tryn-internal
     healthcheck:
+      <<: *hc
       test: ["CMD-SHELL", "exec 3<>/dev/tcp/localhost/8080 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
-      start_period: 60s
+      start_period: 120s
+    logging: *logging
     restart: unless-stopped
 
   grafana:
@@ -609,12 +620,11 @@ services:
           cpus: '0.25'
           memory: 256M
     healthcheck:
+      <<: *hc
       # HTTPS now — the rest of the URL stays the same.
       test: ["CMD-SHELL", "curl -kfs https://localhost:3000/api/health || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 30s
+      start_period: 45s
+    logging: *logging
     restart: unless-stopped
 
   kibana:
@@ -670,6 +680,7 @@ services:
     # Grafana's Elasticsearch datasource already reports Kibana's
     # readiness externally, and operators can verify with
     # `curl -kfs https://localhost:5601/api/status` from the host.
+    logging: *logging
     restart: unless-stopped
 
   # =============================================================================
@@ -758,11 +769,10 @@ services:
       # `::1` (IPv6 first), and wget tries IPv6 first, gets connection-refused,
       # then times out instead of falling back. Probing 127.0.0.1 goes straight
       # to the IPv4 listener and the upstream Gate responds.
+      <<: *hc
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1/api/gate/health"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
+      start_period: 20s
+    logging: *logging
     restart: unless-stopped
 
 

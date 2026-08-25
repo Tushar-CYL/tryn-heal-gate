@@ -26,6 +26,9 @@ def register(app: typer.Typer) -> None:
         wait: bool = typer.Option(True, "--wait/--no-wait", help="Wait for services to become healthy."),
         timeout: int = typer.Option(300, help="Seconds to wait for services to be healthy."),
     ) -> None:
+        # Never restart the Docker daemon itself — only service containers.
+        docker_utils.require_daemon(console)
+
         target = services or []
         label = ", ".join(target) if target else "all services"
         console.print(f"[dim]Rolling restart of {label}…[/dim]")

@@ -20,6 +20,7 @@ def register(app: typer.Typer) -> None:
     def reset(
         yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt (dangerous)."),
     ) -> None:
+        docker_utils.require_daemon(console)
         console.print(
             "[bold red]This will permanently delete:[/bold red]\n"
             "  - All audit log rows in Postgres\n"

@@ -15,6 +15,7 @@ def register(app: typer.Typer) -> None:
     def stop(
         volumes: bool = typer.Option(False, "--volumes", "-v", help="Also remove named volumes (full reset)."),
     ) -> None:
+        docker_utils.require_daemon(console)
         args = ["down"]
         if volumes:
             args.append("--volumes")

@@ -86,7 +86,9 @@ def register(app: typer.Typer) -> None:
             Panel.fit(
                 "[green bold]Install complete.[/green bold]  Run  [bold]tryn start[/bold]  to configure and launch.\n\n"
                 "  [bold]tryn start[/bold]    bring up the full stack\n"
-                "  [bold]tryn status[/bold]   check that every service is healthy",
+                "  [bold]tryn status[/bold]   check that every service is healthy\n\n"
+                "  [dim]For a rock-solid run (and why Tryn never restarts Docker itself),\n"
+                "  see docs/docker-reliability.md — one-time host settings recommended.[/dim]",
                 title="tryn install",
                 border_style="green",
             )

@@ -29,6 +29,7 @@ def register(app: typer.Typer) -> None:
         skip_pull: bool = typer.Option(False, "--skip-pull", help="Skip `git pull` (use when not in a git checkout)."),
         skip_rebuild: bool = typer.Option(False, "--skip-rebuild", help="Skip `docker compose build`."),
     ) -> None:
+        docker_utils.require_daemon(console)
         if not skip_pull:
             if shutil.which("git"):
                 # Only pull if the repo is a git checkout.

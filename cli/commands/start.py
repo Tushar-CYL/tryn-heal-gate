@@ -37,6 +37,10 @@ def register(app: typer.Typer) -> None:
         wait: bool = typer.Option(True, "--wait/--no-wait", help="Wait for services to become healthy."),
         timeout: int = typer.Option(300, help="Seconds to wait for services to be healthy."),
     ) -> None:
+        # 0. Fail fast (with guidance) if the Docker daemon is wedged —
+        #    Tryn never restarts Docker itself, only service containers.
+        docker_utils.require_daemon(console)
+
         # 1. Configure on first run (or when asked).
         config = cfg.load_config()
         if reconfigure or not cfg.is_configured():
