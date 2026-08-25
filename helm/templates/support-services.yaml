@@ -53,7 +53,7 @@ metadata:
 spec:
   type: ClusterIP
   selector:
-    {{- include "tryn.selectorLabels" $ | nindent 6 }}
+    {{- include "tryn.selectorLabels" $ | nindent 4 }}
     app.kubernetes.io/component: {{ $name }}
   ports:
     {{- range $cfg.ports }}

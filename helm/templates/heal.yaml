@@ -83,7 +83,7 @@ metadata:
 spec:
   type: ClusterIP
   selector:
-    {{- include "tryn.selectorLabels" . | nindent 6 }}
+    {{- include "tryn.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: heal
   ports:
     - name: http

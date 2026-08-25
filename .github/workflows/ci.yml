@@ -84,9 +84,6 @@ jobs:
       - uses: azure/setup-helm@v4
         with:
           version: v3.16.0
-          # Authenticate the version lookup so it doesn't hit GitHub's
-          # unauthenticated API rate limit (a common fast-fail cause).
-          token: ${{ github.token }}
       - name: helm lint
         run: helm lint helm/
       - name: helm template (render and discard output)
@@ -114,9 +111,6 @@ jobs:
       - uses: azure/setup-helm@v4
         with:
           version: v3.16.0
-          # Authenticate the version lookup so it doesn't hit GitHub's
-          # unauthenticated API rate limit (a common fast-fail cause).
-          token: ${{ github.token }}
       - name: Create kind cluster
         uses: helm/kind-action@v1
         with:
