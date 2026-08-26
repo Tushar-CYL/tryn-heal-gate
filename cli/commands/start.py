@@ -67,8 +67,13 @@ def register(app: typer.Typer) -> None:
             console.print("[dim]Waiting for services to be healthy (Elasticsearch may take ~30s)…[/dim]")
             ok = docker_utils.wait_until_healthy(timeout=timeout)
             if not ok:
-                console.print(f"[yellow]Timeout after {timeout}s — check `tryn status`.[/yellow]")
+                console.print(f"[yellow]Timeout after {timeout}s — services below never became healthy.[/yellow]")
                 _print_status_table()
+                _dump_unhealthy_logs()
+                console.print(
+                    "\n[dim]Full logs: [bold]tryn logs <service>[/bold]  ·  "
+                    "re-diagnose with [bold]tryn doctor[/bold][/dim]"
+                )
                 raise typer.Exit(code=2)
 
         _run_health_checks()
@@ -92,6 +97,29 @@ def _print_status_table() -> None:
         style = "green" if h in ("healthy", "running") else "red"
         table.add_row(svc, container, f"[{style}]{h}[/{style}]")
     console.print(table)
+
+
+def _dump_unhealthy_logs(tail: int = 40) -> None:
+    """Print the tail of every service that isn't healthy/running.
+
+    On a failed `tryn start` this is what turns an opaque "timeout" into an
+    actionable error: the operator sees the real container log (bad password,
+    port bind failure, OOM, missing cert) without having to know which of the
+    15 services to inspect.
+    """
+    unhealthy = [
+        svc for svc in docker_utils.CONTAINER_NAMES
+        if svc != "nginx" and docker_utils.health_of(svc) not in ("healthy", "running")
+    ]
+    if not unhealthy:
+        return
+    console.print(Rule(f"[bold red]Logs for {len(unhealthy)} unhealthy service(s)[/bold red]"))
+    for svc in unhealthy:
+        state = docker_utils.health_of(svc)
+        console.print(f"\n[bold]{svc}[/bold] [red]({state})[/red] — last {tail} lines:")
+        out = docker_utils.run_compose("logs", "--tail", str(tail), svc, check=False, capture=True)
+        text = (out.stdout or out.stderr or "").strip()
+        console.print(text[-4000:] if text else "[dim](no logs)[/dim]")
 
 
 def _run_health_checks() -> None:
@@ -171,7 +199,8 @@ def _print_launch_panel(config: dict) -> None:
         "  3. Connect an agent → docs/connect-agent.md\n"
         "  4. Set up your pipeline webhook → docs/pipeline-webhook.md\n\n"
         "  Logs  [bold]tryn logs[/bold]   Status [bold]tryn status[/bold]   "
-        "Restart [bold]tryn restart[/bold]   Stop [bold]tryn stop[/bold]   Config [bold]tryn config[/bold]"
+        "Diagnose [bold]tryn doctor[/bold]   Restart [bold]tryn restart[/bold]   "
+        "Stop [bold]tryn stop[/bold]   Config [bold]tryn config[/bold]"
     )
 
 

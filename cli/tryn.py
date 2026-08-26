@@ -27,6 +27,7 @@ from rich.console import Console
 from cli.commands import (
     backup,
     config,
+    doctor,
     install,
     logs,
     reset,
@@ -52,7 +53,7 @@ app = typer.Typer(
 # Register every sub-command from its module. Each module exposes a
 # ``register(app)`` function that calls ``app.command()`` with its own
 # callback so we keep all logic local to its file.
-for mod in (install, start, stop, restart, status, logs, config, update, backup, restore, reset, resetpassword):
+for mod in (install, start, stop, restart, status, logs, config, update, backup, restore, reset, resetpassword, doctor):
     mod.register(app)
 
 

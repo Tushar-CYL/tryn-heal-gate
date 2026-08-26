@@ -22,7 +22,40 @@ esac
 TEMPLATES=(
     "tryn-gate:${CONFIG_DIR}/gate-template.json"
     "tryn-heal:${CONFIG_DIR}/heal-template.json"
+    "tryn-otel-retention:${CONFIG_DIR}/otel-retention-template.json"
 )
+
+# Log retention: delete log/span indices this many days after creation.
+# Overridable so operators can lengthen/shorten retention without editing JSON.
+LOG_RETENTION_DAYS="${LOG_RETENTION_DAYS:-7}"
+ILM_POLICY_NAME="tryn-logs-7d"
+ILM_POLICY_FILE="${CONFIG_DIR}/ilm-logs-7d.json"
+
+echo "Initializing Elasticsearch at ${ES_URL}..."
+
+# ---------------------------------------------------------------------------
+# 1. ILM policy — must exist BEFORE the templates that reference it, otherwise
+#    ES accepts the template but logs a warning and never manages the indices.
+#    Idempotent: PUT overwrites. The delete-phase min_age is templated from
+#    LOG_RETENTION_DAYS so operators can override the shipped 7-day default.
+# ---------------------------------------------------------------------------
+if [ -f "${ILM_POLICY_FILE}" ]; then
+    echo "  [ilm] ${ILM_POLICY_NAME} (delete after ${LOG_RETENTION_DAYS}d)"
+    ILM_BODY=$(sed "s/\"7d\"/\"${LOG_RETENTION_DAYS}d\"/" "${ILM_POLICY_FILE}")
+    HTTP_CODE=$(printf '%s' "${ILM_BODY}" | curl -s4 "${ES_CURL_OPTS[@]}" -o /tmp/ilm-resp.txt -w '%{http_code}' \
+        -X PUT "${ES_URL}/_ilm/policy/${ILM_POLICY_NAME}" \
+        -H 'Content-Type: application/json' \
+        --data-binary @-)
+    if [ "$HTTP_CODE" = "200" ]; then
+        echo "    -> applied"
+    else
+        echo "    -> failed (HTTP ${HTTP_CODE})"
+        cat /tmp/ilm-resp.txt
+        exit 1
+    fi
+else
+    echo "  [skip] ILM policy (file not found: ${ILM_POLICY_FILE})"
+fi
 
 echo "Initializing Elasticsearch index templates at ${ES_URL}..."
 

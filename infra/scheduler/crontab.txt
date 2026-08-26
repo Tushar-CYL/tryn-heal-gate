@@ -4,11 +4,16 @@
 # Runs inside the tryn-internal Docker network with access to all services.
 #
 # Schedule (UTC):
+#   - 00:30 daily: Rotate scheduler logs (keep 7 days)
 #   - 01:00 daily: Nightly audit-log HMAC digest computation
 #   - 02:00 daily: Full-stack backup (Postgres dump + Qdrant snapshots)
 #   - 02:30 weekly (Sunday): Vault AppRole secret-id rotation
 #
 # All scripts are idempotent and safe to re-run.
+
+# Daily log rotation — keeps 7 days of scheduler cron logs, then deletes.
+# `-s` points logrotate at a writable state file so daily runs are tracked.
+30 0 * * * logrotate -s /tmp/logrotate.state /etc/logrotate.d/tryn.conf >> /var/log/logrotate.log 2>&1
 
 # Nightly audit HMAC — runs at 01:00 UTC
 0 1 * * * bash /scripts/compute-audit-hmac.sh >> /var/log/audit-hmac.log 2>&1

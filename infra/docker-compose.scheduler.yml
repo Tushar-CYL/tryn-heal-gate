@@ -31,9 +31,12 @@ services:
       AUDIT_HMAC_KEY_PATH: secret/tryn/audit/hmac_key
       BACKUP_DIR: /backups
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      # Days of scheduler cron logs kept before logrotate deletes them.
+      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-7}
     volumes:
       - ../scripts:/scripts:ro
       - ./scheduler/crontab.txt:/etc/crontabs/root:ro
+      - ./scheduler/logrotate.conf:/etc/logrotate.d/tryn.conf:ro
       - tryn_backups:/backups
       # rotate-vault-secrets.sh uses `docker exec`/`docker restart`.
       - /var/run/docker.sock:/var/run/docker.sock
@@ -41,7 +44,7 @@ services:
     command:
       - |
         set -eu
-        apk add --no-cache bash curl docker-cli postgresql-client python3 py3-requests >/dev/null
+        apk add --no-cache bash curl docker-cli postgresql-client python3 py3-requests logrotate >/dev/null
         # supercronic binary — single statically-linked Go binary.
         if [ ! -x /usr/local/bin/supercronic ]; then
           curl -fsSL -o /usr/local/bin/supercronic \

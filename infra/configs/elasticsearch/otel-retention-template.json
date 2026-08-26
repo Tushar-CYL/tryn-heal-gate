@@ -1,0 +1,14 @@
+{
+  "index_patterns": ["tryn-otel-*", "tryn-pipeline-events*"],
+  "priority": 50,
+  "template": {
+    "settings": {
+      "number_of_replicas": 0,
+      "index.lifecycle.name": "tryn-logs-7d"
+    }
+  },
+  "_meta": {
+    "description": "Attaches the tryn-logs-7d ILM policy to the OTel-written log/span indices (tryn-otel-logs*, tryn-otel-spans*) and Heal's tryn-pipeline-events*. Low priority (50) so it only supplies retention settings without clobbering the exporter's own mappings.",
+    "managed_by": "scripts/init-elasticsearch.sh"
+  }
+}

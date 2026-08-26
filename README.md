@@ -43,6 +43,7 @@ Your one-time login credentials are saved to `~/.tryn/init-creds.txt` (chmod 600
 ### Day-to-day CLI
 
 ```bash
+tryn doctor          # diagnose install/start problems and print how to fix them
 tryn status          # health of every service (one Docker call, daemon-friendly)
 tryn logs gate       # tail a service's logs (also: tryn logs heal)
 tryn restart         # rolling restart — containers only, never the daemon
@@ -52,6 +53,13 @@ tryn backup          # dump all data to an archive
 tryn resetpassword   # rotate Grafana / Kibana / Keycloak / control-plane passwords
 tryn config          # re-run the setup wizard
 ```
+
+**Install or startup failing?** Run `tryn doctor` first — it checks the Docker
+daemon, host-port conflicts, system resources, `.env`, and whether the compose
+file is valid, then prints the exact fix. A failed `tryn start` also
+auto-dumps the logs of any container that never became healthy, so you see the
+real error (bad password, port bind, OOM) instead of a bare timeout. Log
+retention is 7 days everywhere by default — see [docs/logging.md](docs/logging.md).
 
 ### Reachable URLs (default prod-posture compose)
 

@@ -28,11 +28,9 @@ from heal.services import qdrant
 log = logging.getLogger("heal.main")
 
 
-def _configure_logging() -> None:
-    level = os.environ.get("LOG_LEVEL", "INFO").upper()
-    log_level = getattr(logging, level, logging.INFO)
-    # LOG_FORMAT=json emits structured logs for prod log shippers; anything
-    # else keeps the human-readable text format used in dev.
+def _build_formatter() -> logging.Formatter:
+    """Return a JSON formatter when LOG_FORMAT=json, else a text formatter."""
+    fmt = "%(asctime)s %(levelname)s %(name)s %(message)s"
     if os.environ.get("LOG_FORMAT", "text").lower() == "json":
         try:
             # python-json-logger moved JsonFormatter to .json in 3.1+; keep a
@@ -42,24 +40,64 @@ def _configure_logging() -> None:
             except ImportError:  # pragma: no cover
                 from pythonjsonlogger.jsonlogger import JsonFormatter
 
-            handler = logging.StreamHandler()
-            handler.setFormatter(
-                JsonFormatter(
-                    "%(asctime)s %(levelname)s %(name)s %(message)s",
-                    rename_fields={"asctime": "timestamp", "levelname": "level"},
-                )
+            return JsonFormatter(
+                fmt,
+                rename_fields={"asctime": "timestamp", "levelname": "level"},
             )
-            root = logging.getLogger()
-            root.handlers.clear()
-            root.addHandler(handler)
-            root.setLevel(log_level)
-            return
         except Exception:  # noqa: BLE001 — fall back to text on any import issue
             pass
-    logging.basicConfig(
-        level=log_level,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    return logging.Formatter(fmt)
+
+
+def _add_rotating_file_handler(root: logging.Logger, formatter: logging.Formatter) -> None:
+    """Attach a midnight-rotating file handler that keeps LOG_RETENTION_DAYS
+    days of logs (default 7), then deletes older files automatically.
+
+    Enabled only when LOG_DIR is set (the compose stack points it at the
+    shared tryn_logs volume). Failures here never break the app — logging to
+    a file is best-effort on top of the always-on stdout stream.
+    """
+    log_dir = os.environ.get("LOG_DIR", "").strip()
+    if not log_dir:
+        return
+    try:
+        from logging.handlers import TimedRotatingFileHandler
+
+        os.makedirs(log_dir, exist_ok=True)
+        try:
+            days = int(os.environ.get("LOG_RETENTION_DAYS", "7"))
+        except ValueError:
+            days = 7
+        days = max(1, days)
+        fh = TimedRotatingFileHandler(
+            os.path.join(log_dir, "heal.log"),
+            when="midnight",
+            interval=1,
+            backupCount=days,
+            utc=True,
+            encoding="utf-8",
+            delay=True,
+        )
+        fh.setFormatter(formatter)
+        root.addHandler(fh)
+    except Exception:  # noqa: BLE001 — never let file logging crash startup
+        logging.getLogger("heal.main").warning(
+            "rotating file log disabled (could not open LOG_DIR=%s)", log_dir
+        )
+
+
+def _configure_logging() -> None:
+    level = os.environ.get("LOG_LEVEL", "INFO").upper()
+    log_level = getattr(logging, level, logging.INFO)
+    formatter = _build_formatter()
+
+    root = logging.getLogger()
+    root.handlers.clear()
+    stream = logging.StreamHandler()
+    stream.setFormatter(formatter)
+    root.addHandler(stream)
+    _add_rotating_file_handler(root, formatter)
+    root.setLevel(log_level)
 
 
 def create_app() -> FastAPI:

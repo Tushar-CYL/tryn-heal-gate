@@ -161,4 +161,5 @@ def test_all_commands_registered(tmp_env):
     assert names == {
         "install", "start", "stop", "restart", "status", "logs",
         "config", "update", "backup", "restore", "reset", "resetpassword",
+        "doctor",
     }

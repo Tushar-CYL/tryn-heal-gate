@@ -71,10 +71,17 @@ def register(app: typer.Typer) -> None:
 
         if not skip_checks:
             _run_requirement_checks()
+            # A live daemon is required for pull/build. Fail fast with recovery
+            # guidance rather than letting `docker compose pull` error cryptically.
+            docker_utils.require_daemon(console)
 
         _verify_python_deps()
 
         _bootstrap_env()
+
+        # Validate the compose file + .env interpolation before we spend
+        # minutes pulling images against a config that can't come up.
+        _validate_compose(offline=offline)
 
         if not skip_pull:
             _pull_images(offline=offline)
@@ -172,19 +179,59 @@ def _bootstrap_env() -> None:
     console.print()
 
 
+def _validate_compose(offline: bool) -> None:
+    console.print(Rule("[bold]Validating compose configuration[/bold]"))
+    result = docker_utils.run_compose("config", "-q", offline=offline, check=False, capture=True)
+    if result.returncode == 0:
+        console.print("  [green]✓[/green] compose file + .env interpolation valid\n")
+        return
+    detail = (result.stderr or result.stdout or "invalid").strip()
+    console.print(
+        Panel.fit(
+            "[red bold]The Docker Compose configuration is invalid.[/red bold]\n\n"
+            f"{detail[:600]}\n\n"
+            "This usually means a value referenced in infra/docker-compose.yml is\n"
+            "missing from your .env. Fix the reported key, then re-run "
+            "[bold]tryn install[/bold].",
+            title="Invalid compose config",
+            border_style="red",
+        )
+    )
+    raise typer.Exit(code=1)
+
+
+# Number of pull attempts before giving up. Transient registry/network errors
+# (DNS blips, rate-limits, flaky corporate proxies) are the single most common
+# cause of a failed first install, and almost always succeed on a retry.
+_PULL_ATTEMPTS = 3
+
+
 def _pull_images(offline: bool) -> None:
     console.print(Rule("[bold]Pulling Docker images[/bold]"))
     console.print("  [dim]This can take a few minutes on first run…[/dim]")
-    # Stream the pull so the operator sees real progress.
-    result = docker_utils.run_compose("pull", offline=offline, check=False, capture=False)
-    if result.returncode != 0:
-        console.print(
-            "  [yellow]docker compose pull reported errors "
-            f"(exit {result.returncode}). Images that failed to pull will be "
-            "built locally in the next step.[/yellow]"
-        )
-    else:
-        console.print("  [green]✓[/green] all third-party images present")
+    import time
+
+    for attempt in range(1, _PULL_ATTEMPTS + 1):
+        # Stream the pull so the operator sees real progress.
+        result = docker_utils.run_compose("pull", offline=offline, check=False, capture=False)
+        if result.returncode == 0:
+            console.print("  [green]✓[/green] all third-party images present")
+            break
+        if attempt < _PULL_ATTEMPTS:
+            backoff = 5 * attempt  # 5s, 10s
+            console.print(
+                f"  [yellow]pull failed (exit {result.returncode}); retrying in "
+                f"{backoff}s (attempt {attempt + 1}/{_PULL_ATTEMPTS})…[/yellow]"
+            )
+            time.sleep(backoff)
+        else:
+            console.print(
+                "  [yellow]docker compose pull still reporting errors after "
+                f"{_PULL_ATTEMPTS} attempts. Images that failed to pull will be "
+                "built locally in the next step; if the build also needs a base "
+                "image from the registry, check your network/proxy and re-run "
+                "[bold]tryn install[/bold].[/yellow]"
+            )
     console.print()
 
 

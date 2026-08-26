@@ -87,5 +87,6 @@ $TRYN_CMD start || fail "'$TRYN_CMD start' failed"
 
 printf "\n\033[1;32mTryn-Observed install complete.\033[0m\n"
 echo "Open the UI at http://localhost:3100"
-echo "Run 'tryn status' for a service health snapshot."
-echo "Run 'tryn logs <service>' to tail any service's logs."
+echo "Run 'tryn status'          for a service health snapshot."
+echo "Run 'tryn logs <service>'  to tail any service's logs."
+echo "Run 'tryn doctor'          any time an install/start problem needs diagnosing."

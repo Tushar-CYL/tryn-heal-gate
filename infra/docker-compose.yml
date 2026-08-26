@@ -450,6 +450,11 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
       OTEL_SERVICE_NAME: tryn-gate
       LOG_LEVEL: INFO
+      # Rotating file logs on the shared tryn_logs volume. LOG_DIR enables the
+      # midnight TimedRotatingFileHandler; LOG_RETENTION_DAYS (default 7) is how
+      # many days of rotated files are kept before automatic deletion.
+      LOG_DIR: /var/log/tryn
+      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-7}
       LLM_ENABLED: "true"
       # Phase 8 — rate-limit middleware tunables.
       RATE_LIMIT_ENABLED: "true"
@@ -465,6 +470,8 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_TLS: ${SMTP_TLS:-true}
+    volumes:
+      - tryn_logs:/var/log/tryn
     ports:
       - "${TRYN_GATE_PORT:-8000}:8000"
     networks:
@@ -551,10 +558,15 @@ services:
       HEAL_OBSERVER_AUTOSTART: "1"
       HEAL_FABRIC_AUTOSTART: "1"
       LOG_LEVEL: INFO
+      # Rotating file logs on the shared tryn_logs volume — see the Gate block.
+      LOG_DIR: /var/log/tryn
+      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-7}
       # Phase 8 — rate-limit middleware tunables. Mirror Gate so the
       # per-agent counter is consistent across both services.
       RATE_LIMIT_ENABLED: "true"
       RATE_LIMIT_PER_MINUTE: "600"
+    volumes:
+      - tryn_logs:/var/log/tryn
     ports:
       - "${TRYN_HEAL_PORT:-8001}:8001"
     networks:
@@ -836,3 +848,6 @@ volumes:
   keycloak_data:
   grafana_data:
   kibana_data:
+  # Shared rotating file logs for tryn-gate / tryn-heal (7-day retention via
+  # the app-side TimedRotatingFileHandler). Bounded by design; safe to prune.
+  tryn_logs:
