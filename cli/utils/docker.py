@@ -15,7 +15,10 @@ Three concerns:
 from __future__ import annotations
 
 import os
+import platform
+import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -102,26 +105,133 @@ def daemon_ok(timeout: int = 10) -> tuple[bool, str]:
     return True, (proc.stdout or "").strip()
 
 
-def require_daemon(console=None) -> None:
-    """Abort the current command with guidance if the daemon isn't healthy.
+def _emit(console, msg: str, style: str = "") -> None:
+    """Print through the rich console when available, else plain stdout."""
+    if console is not None:
+        console.print(f"[{style}]{msg}[/{style}]" if style else msg)
+    else:
+        print(msg)
 
-    Prints Windows-specific recovery steps and raises SystemExit(3). We do
-    NOT attempt to restart Docker — that is deliberately the operator's call.
+
+def _find_docker_desktop_exe() -> Optional[str]:
+    """Locate the Docker Desktop launcher on Windows/macOS, or None."""
+    system = platform.system()
+    if system == "Windows":
+        candidates = [
+            os.path.expandvars(r"%ProgramFiles%\Docker\Docker\Docker Desktop.exe"),
+            os.path.expandvars(r"%ProgramW6432%\Docker\Docker\Docker Desktop.exe"),
+            os.path.expandvars(r"%LOCALAPPDATA%\Docker\Docker Desktop.exe"),
+        ]
+        for c in candidates:
+            if c and os.path.isfile(c):
+                return c
+    elif system == "Darwin":
+        if os.path.isdir("/Applications/Docker.app"):
+            return "/Applications/Docker.app"
+    return None
+
+
+def _start_docker_desktop(console=None) -> bool:
+    """Attempt to START (not restart) a stopped Docker Desktop.
+
+    Prefers the documented ``docker desktop start`` CLI (Docker Desktop 4.37+);
+    falls back to launching the app directly. Returns True if a start was
+    *initiated* (the caller still polls the daemon). This never touches a
+    *wedged* daemon's state — it only launches the app; if the engine is hung
+    rather than stopped, the subsequent poll simply times out and we fall back
+    to manual guidance.
+    """
+    # 1. `docker desktop start` — the supported, idempotent path.
+    if shutil.which("docker"):
+        try:
+            proc = subprocess.run(
+                ["docker", "desktop", "start"],
+                capture_output=True, text=True, timeout=90, check=False,
+            )
+            # Exit 0 = started/already-running. A non-zero here usually means
+            # the `desktop` subcommand isn't available on this Docker version,
+            # so we fall through to launching the app directly.
+            if proc.returncode == 0:
+                _emit(console, "  Docker Desktop start requested via `docker desktop start`.", "dim")
+                return True
+        except (subprocess.SubprocessError, OSError):
+            pass
+
+    # 2. Launch the app directly.
+    exe = _find_docker_desktop_exe()
+    if not exe:
+        return False
+    try:
+        system = platform.system()
+        if system == "Windows":
+            # Detached launch; the app takes over from here.
+            subprocess.Popen(["cmd", "/c", "start", "", exe], close_fds=True)
+        elif system == "Darwin":
+            subprocess.Popen(["open", "-a", "Docker"], close_fds=True)
+        else:
+            return False
+        _emit(console, "  Launching Docker Desktop…", "dim")
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def wait_for_daemon(timeout: int = 120, console=None) -> bool:
+    """Poll ``daemon_ok`` until the daemon answers or ``timeout`` elapses."""
+    deadline = time.time() + timeout
+    first = True
+    while time.time() < deadline:
+        ok, _ = daemon_ok(timeout=5)
+        if ok:
+            return True
+        if first:
+            _emit(console, f"  Waiting for the Docker engine (up to {timeout}s)…", "dim")
+            first = False
+        time.sleep(3)
+    return False
+
+
+def require_daemon(console=None, auto_start: Optional[bool] = None, wait: int = 180) -> None:
+    """Ensure the Docker daemon is responding before continuing.
+
+    Behavior:
+      * If the daemon is already up, return immediately.
+      * Otherwise, on Windows/macOS, attempt to START a stopped Docker Desktop
+        (via ``docker desktop start`` or by launching the app) and wait up to
+        ``wait`` seconds for the engine to come up. This is the "fully
+        automated" path — a common fresh-install snag is simply that Docker
+        Desktop was never launched.
+      * If auto-start is disabled, unavailable, or does not bring the daemon up
+        in time, print recovery guidance and raise SystemExit(3).
+
+    We START a stopped app but never force-RESTART a wedged daemon (no
+    ``wsl --shutdown``, no process kills) — recovering a hung engine stays the
+    operator's deliberate call. Opt out entirely with TRYN_NO_AUTO_START_DOCKER=1.
     """
     ok, detail = daemon_ok()
     if ok:
         return
+
+    if auto_start is None:
+        auto_start = os.environ.get("TRYN_NO_AUTO_START_DOCKER", "").strip() not in ("1", "true", "yes")
+
+    if auto_start and platform.system() in ("Windows", "Darwin"):
+        _emit(console, f"Docker daemon is not responding ({detail}).", "yellow")
+        _emit(console, "Attempting to start Docker Desktop for you…", "yellow")
+        if _start_docker_desktop(console) and wait_for_daemon(wait, console):
+            _emit(console, "  Docker engine is up. Continuing.", "green")
+            return
+        _emit(console, "  Automatic start did not bring the engine up in time.", "yellow")
+
     msg = (
         f"Docker daemon is not responding ({detail}).\n"
-        "Tryn does not restart Docker for you — please restart it manually:\n"
-        "  - Windows/macOS: quit and reopen Docker Desktop\n"
-        "  - Linux: sudo systemctl restart docker\n"
-        "Then re-run your command. (Your data volumes are preserved.)"
+        "Tryn does not force-restart a wedged Docker for you — please start it manually:\n"
+        "  - Windows/macOS: open Docker Desktop and wait for the whale icon to settle\n"
+        "  - Linux: sudo systemctl start docker\n"
+        "Then re-run your command. (Your data volumes are preserved.)\n"
+        "  (Set TRYN_NO_AUTO_START_DOCKER=1 to disable the automatic start attempt.)"
     )
-    if console is not None:
-        console.print(f"[red]{msg}[/red]")
-    else:
-        print(msg)
+    _emit(console, msg, "red")
     raise SystemExit(3)
 
 

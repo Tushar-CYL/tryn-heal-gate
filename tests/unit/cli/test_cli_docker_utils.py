@@ -91,6 +91,47 @@ def test_daemon_ok_healthy(docker_mod, monkeypatch):
 
 
 def test_require_daemon_raises_when_down(docker_mod, monkeypatch):
+    # auto_start=False keeps this a pure "daemon down -> abort" assertion with
+    # no attempt to launch Docker Desktop (which would block on a real host).
     monkeypatch.setattr(docker_mod, "daemon_ok", lambda timeout=10: (False, "wedged"))
+    with pytest.raises(SystemExit):
+        docker_mod.require_daemon(auto_start=False)
+
+
+def test_require_daemon_returns_when_already_up(docker_mod, monkeypatch):
+    monkeypatch.setattr(docker_mod, "daemon_ok", lambda timeout=10: (True, "29.6.2"))
+    # Must not raise and must not try to start anything.
+    called = {"start": False}
+    monkeypatch.setattr(docker_mod, "_start_docker_desktop", lambda console=None: called.__setitem__("start", True) or True)
+    docker_mod.require_daemon()
+    assert called["start"] is False
+
+
+def test_require_daemon_auto_starts_then_continues(docker_mod, monkeypatch):
+    """Daemon down -> start Docker Desktop -> engine comes up -> no raise."""
+    monkeypatch.setattr(docker_mod.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(docker_mod, "daemon_ok", lambda timeout=10: (False, "npipe not found"))
+    started = {"n": 0}
+    monkeypatch.setattr(docker_mod, "_start_docker_desktop", lambda console=None: started.__setitem__("n", started["n"] + 1) or True)
+    monkeypatch.setattr(docker_mod, "wait_for_daemon", lambda timeout=120, console=None: True)
+    docker_mod.require_daemon(wait=1)  # returns normally
+    assert started["n"] == 1
+
+
+def test_require_daemon_aborts_when_autostart_unavailable(docker_mod, monkeypatch):
+    """Start can't be initiated (no CLI/app) -> fall back to manual + abort."""
+    monkeypatch.setattr(docker_mod.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(docker_mod, "daemon_ok", lambda timeout=10: (False, "down"))
+    monkeypatch.setattr(docker_mod, "_start_docker_desktop", lambda console=None: False)
+    with pytest.raises(SystemExit):
+        docker_mod.require_daemon(wait=1)
+
+
+def test_require_daemon_respects_opt_out_env(docker_mod, monkeypatch):
+    monkeypatch.setenv("TRYN_NO_AUTO_START_DOCKER", "1")
+    monkeypatch.setattr(docker_mod.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(docker_mod, "daemon_ok", lambda timeout=10: (False, "down"))
+    # Opt-out means we must NOT attempt a start.
+    monkeypatch.setattr(docker_mod, "_start_docker_desktop", lambda console=None: pytest.fail("should not start when opted out"))
     with pytest.raises(SystemExit):
         docker_mod.require_daemon()

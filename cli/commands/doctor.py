@@ -45,8 +45,9 @@ def register(app: typer.Typer) -> None:
         _row("Docker daemon", ok, detail if ok else f"not responding — {detail}")
         if not ok:
             blocking.append(
-                "Docker daemon is not responding. Start Docker Desktop (Windows/macOS) "
-                "or `sudo systemctl start docker` (Linux), then re-run `tryn doctor`."
+                "Docker daemon is not responding. `tryn install` / `tryn start` will try "
+                "to start Docker Desktop for you automatically (Windows/macOS); or start it "
+                "yourself — `sudo systemctl start docker` on Linux — then re-run `tryn doctor`."
             )
 
         # 2. System requirements + host-port conflicts (preflight).
