@@ -235,21 +235,42 @@ def _pull_images(offline: bool) -> None:
     console.print()
 
 
+def _compose_services(offline: bool) -> set[str]:
+    """Return the set of services defined in the active compose file(s).
+
+    Used so we can skip services that don't exist (e.g. tryn-ui, which the
+    email-approval build no longer defines) BEFORE attempting a build, instead
+    of parsing a captured error afterwards — which let us stream build output.
+    """
+    result = docker_utils.run_compose("config", "--services", offline=offline, check=False, capture=True)
+    if result.returncode != 0 or not result.stdout:
+        return set()
+    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+
+
 def _build_services(offline: bool) -> None:
     console.print(Rule("[bold]Building Tryn services[/bold]"))
+    console.print(
+        "  [dim]First build compiles each service's Python deps (onnxruntime, "
+        "langgraph, …). This can take several minutes per service — the live "
+        "build output below means it's working, not stuck.[/dim]"
+    )
+    available = _compose_services(offline)
     for svc in _SERVICE_IMAGES:
-        console.print(f"  [dim]building {svc}…[/dim]")
-        result = docker_utils.run_compose("build", svc, offline=offline, check=False, capture=True)
+        if available and svc not in available:
+            console.print(f"  [dim]— {svc} not defined in this compose profile; skipped[/dim]")
+            continue
+        console.print(Rule(f"[cyan]building {svc}[/cyan]", align="left", style="dim"))
+        # Stream the build (capture=False) so BuildKit's step-by-step progress
+        # is visible — a silent captured build looks like a hang on the slow
+        # first run. Failures are detected from the exit code.
+        result = docker_utils.run_compose("build", svc, offline=offline, check=False, capture=False)
         if result.returncode == 0:
             console.print(f"  [green]✓[/green] {svc} built")
         else:
-            # tryn-ui may not be defined in every compose profile; treat an
-            # "unknown service" as a soft skip rather than a hard failure.
-            stderr = (result.stderr or "").lower()
-            if "no such service" in stderr or "not found" in stderr:
-                console.print(f"  [dim]— {svc} not defined in this compose profile; skipped[/dim]")
-            else:
-                console.print(f"  [red]✗[/red] {svc} build failed (exit {result.returncode})")
-                if result.stderr:
-                    console.print(f"    [red]{result.stderr[:400]}[/red]")
+            console.print(
+                f"  [red]✗[/red] {svc} build failed (exit {result.returncode}). "
+                "Scroll up for the failing build step; fix it and re-run "
+                "[bold]tryn install[/bold]."
+            )
     console.print()
