@@ -1,0 +1,120 @@
+# =============================================================================
+# Tryn-Observed — Low-RAM ("lite") profile.
+#
+# Usage (layer LAST so its limits win):
+#   docker compose -f docker-compose.yml -f docker-compose.lite.yml up -d
+#   # offline + lite:
+#   docker compose -f docker-compose.yml -f docker-compose.offline.yml \
+#                  -f docker-compose.lite.yml up -d
+#
+# The CLI applies this automatically on hosts with < 8 GB RAM (`tryn start`
+# auto-detects; override with `--lite` / `--no-lite`).
+#
+# What it does: shrinks the memory-hungry services so the whole stack fits on
+# a ~6 GB Docker VM. The single biggest lever is the Elasticsearch JVM heap
+# (1 GB -> 512 MB); Redpanda's arena and the per-service memory *limits* are
+# also tightened so no one service can balloon and OOM the VM. Functionality
+# is unchanged — everything still runs, just leaner.
+#
+# NOTE for OFFLINE + lite: Ollama itself needs several GB to run a model.
+# On a <8 GB host use a small model (e.g. `llama3.2:1b`) and raise Docker
+# Desktop's memory to at least 6 GB (Settings -> Resources).
+# =============================================================================
+
+services:
+
+  postgres:
+    deploy:
+      resources:
+        limits: { cpus: '1', memory: 512M }
+        reservations: { cpus: '0.25', memory: 128M }
+
+  redis:
+    deploy:
+      resources:
+        limits: { cpus: '0.5', memory: 256M }
+        reservations: { cpus: '0.1', memory: 64M }
+
+  qdrant:
+    deploy:
+      resources:
+        limits: { cpus: '1', memory: 512M }
+        reservations: { cpus: '0.25', memory: 128M }
+
+  elasticsearch:
+    environment:
+      # The main lever — halve the JVM heap. .env.example ships -Xms1g -Xmx1g;
+      # lite forces 512m, which is plenty for the modest log/span volume here.
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    deploy:
+      resources:
+        limits: { cpus: '2', memory: 1280M }
+        reservations: { cpus: '0.5', memory: 512M }
+
+  redpanda:
+    # `command` is replaced wholesale by an overlay, so re-state it with a
+    # smaller arena (--memory 512M vs 1G) and no over-reservation.
+    command:
+      - redpanda
+      - start
+      - --kafka-addr=INTERNAL://0.0.0.0:9092
+      - --advertise-kafka-addr=INTERNAL://redpanda:9092
+      - --smp=1
+      - --memory=512M
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --node-id=0
+      - --check=false
+      - --mode=dev-container
+    deploy:
+      resources:
+        limits: { cpus: '1', memory: 1G }
+        reservations: { cpus: '0.25', memory: 256M }
+
+  prometheus:
+    deploy:
+      resources:
+        limits: { cpus: '1', memory: 512M }
+        reservations: { cpus: '0.25', memory: 128M }
+
+  otel-collector:
+    deploy:
+      resources:
+        limits: { cpus: '0.5', memory: 384M }
+        reservations: { cpus: '0.1', memory: 128M }
+
+  litellm:
+    deploy:
+      resources:
+        limits: { cpus: '1', memory: 768M }
+        reservations: { cpus: '0.25', memory: 256M }
+
+  tryn-gate:
+    deploy:
+      resources:
+        limits: { cpus: '1', memory: 768M }
+        reservations: { cpus: '0.25', memory: 256M }
+
+  tryn-heal:
+    deploy:
+      resources:
+        limits: { cpus: '1', memory: 768M }
+        reservations: { cpus: '0.25', memory: 256M }
+
+  keycloak:
+    deploy:
+      resources:
+        limits: { cpus: '1', memory: 768M }
+        reservations: { cpus: '0.25', memory: 256M }
+
+  grafana:
+    deploy:
+      resources:
+        limits: { cpus: '0.5', memory: 384M }
+        reservations: { cpus: '0.1', memory: 128M }
+
+  kibana:
+    deploy:
+      resources:
+        limits: { cpus: '1', memory: 1G }
+        reservations: { cpus: '0.25', memory: 384M }

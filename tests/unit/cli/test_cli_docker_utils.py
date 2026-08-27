@@ -127,6 +127,56 @@ def test_require_daemon_aborts_when_autostart_unavailable(docker_mod, monkeypatc
         docker_mod.require_daemon(wait=1)
 
 
+def test_pull_with_retry_succeeds_after_transient_failure(docker_mod, monkeypatch):
+    outcomes = [_FakeProc(returncode=1), _FakeProc(returncode=0)]
+    calls = {"n": 0}
+
+    def fake(*a, **k):
+        calls["n"] += 1
+        return outcomes[min(calls["n"] - 1, len(outcomes) - 1)]
+
+    monkeypatch.setattr(docker_mod, "run_compose", fake)
+    monkeypatch.setattr(docker_mod.time, "sleep", lambda *_a, **_k: None)
+    assert docker_mod.pull_with_retry(attempts=3) is True
+    assert calls["n"] == 2
+
+
+def test_pull_with_retry_gives_up_bounded(docker_mod, monkeypatch):
+    calls = {"n": 0}
+    monkeypatch.setattr(docker_mod, "run_compose", lambda *a, **k: calls.__setitem__("n", calls["n"] + 1) or _FakeProc(returncode=1))
+    monkeypatch.setattr(docker_mod.time, "sleep", lambda *_a, **_k: None)
+    assert docker_mod.pull_with_retry(attempts=3) is False
+    assert calls["n"] == 3
+
+
+def test_run_compose_layers_lite_last(docker_mod, monkeypatch):
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return _FakeProc()
+
+    import subprocess
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    docker_mod.run_compose("up", "-d", offline=True, lite=True, check=False)
+    cmd = captured["cmd"]
+    files = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-f"]
+    # base, then offline, then lite LAST so its limits win.
+    assert files[-1].endswith("docker-compose.lite.yml")
+    assert any(f.endswith("docker-compose.offline.yml") for f in files)
+    assert files[0].endswith("docker-compose.yml")
+
+
+def test_cli_invocation_prefers_tryn_on_path(docker_mod, monkeypatch):
+    monkeypatch.setattr(docker_mod.shutil, "which", lambda name: "/usr/bin/tryn" if name == "tryn" else None)
+    assert docker_mod.cli_invocation() == "tryn"
+
+
+def test_cli_invocation_falls_back_to_module(docker_mod, monkeypatch):
+    monkeypatch.setattr(docker_mod.shutil, "which", lambda name: None)
+    assert docker_mod.cli_invocation() == "python -m cli.tryn"
+
+
 def test_require_daemon_respects_opt_out_env(docker_mod, monkeypatch):
     monkeypatch.setenv("TRYN_NO_AUTO_START_DOCKER", "1")
     monkeypatch.setattr(docker_mod.platform, "system", lambda: "Windows")

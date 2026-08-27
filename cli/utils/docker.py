@@ -60,19 +60,40 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def run_compose(*args: str, check: bool = True, offline: bool = False, capture: bool = False) -> subprocess.CompletedProcess:
+def cli_invocation() -> str:
+    """How to invoke the Tryn CLI in a way that actually works on THIS host.
+
+    Returns ``"tryn"`` when the console-script entrypoint is on PATH, else
+    ``"python -m cli.tryn"`` — the reliable fallback for operators who ran
+    ``python -m cli.tryn install`` directly without a ``pip install`` that put
+    the ``tryn`` shim on PATH (common on fresh Windows shells). Every "next
+    steps" message uses this so we never tell the user to run a command their
+    shell can't find.
+    """
+    if shutil.which("tryn"):
+        return "tryn"
+    return "python -m cli.tryn"
+
+
+def run_compose(*args: str, check: bool = True, offline: bool = False, lite: bool = False, capture: bool = False) -> subprocess.CompletedProcess:
     """Run ``docker compose`` against the repo's compose file.
 
     Args:
         *args: ``docker compose`` arguments (e.g. ``"up", "-d", "tryn-gate"``).
         check: If True (default), raise on non-zero exit.
         offline: If True, layer ``infra/docker-compose.offline.yml`` on top.
+        lite: If True, layer ``infra/docker-compose.lite.yml`` LAST so its
+            trimmed resource limits win (the low-RAM profile).
         capture: If True, capture stdout/stderr; else stream to the terminal.
     """
     cmd: list[str] = ["docker", "compose", "-f", str(compose_file())]
     if offline:
         offline_path = compose_file().parent / "docker-compose.offline.yml"
         cmd += ["-f", str(offline_path)]
+    if lite:
+        # Layered last so its limits override both base and offline.
+        lite_path = compose_file().parent / "docker-compose.lite.yml"
+        cmd += ["-f", str(lite_path)]
     cmd += list(args)
     return subprocess.run(
         cmd,
@@ -81,6 +102,31 @@ def run_compose(*args: str, check: bool = True, offline: bool = False, capture: 
         text=True,
         capture_output=capture,
     )
+
+
+def pull_with_retry(*, offline: bool = False, lite: bool = False, attempts: int = 3, console=None) -> bool:
+    """Stream ``docker compose pull`` and retry on transient failures.
+
+    Images are streamed (not captured) so a large first-time pull (e.g. the
+    ~1.5 GB Ollama image in offline mode) shows live progress instead of
+    looking hung. A failed pull is retried with linear backoff — a mid-download
+    network blip is the most common cause and almost always succeeds on retry.
+    Returns True once a pull succeeds, False if every attempt failed.
+    """
+    for attempt in range(1, attempts + 1):
+        result = run_compose("pull", offline=offline, lite=lite, check=False, capture=False)
+        if result.returncode == 0:
+            return True
+        if attempt < attempts:
+            backoff = 5 * attempt
+            _emit(
+                console,
+                f"  pull failed (exit {result.returncode}); retrying in {backoff}s "
+                f"(attempt {attempt + 1}/{attempts})…",
+                "yellow",
+            )
+            time.sleep(backoff)
+    return False
 
 
 def daemon_ok(timeout: int = 10) -> tuple[bool, str]:

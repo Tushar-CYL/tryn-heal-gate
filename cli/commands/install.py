@@ -89,11 +89,20 @@ def register(app: typer.Typer) -> None:
         if not skip_build:
             _build_services(offline=offline)
 
+        tryn = docker_utils.cli_invocation()
+        path_note = ""
+        if tryn != "tryn":
+            path_note = (
+                "\n\n  [dim]Note: the `tryn` command isn't on your PATH (you ran the CLI\n"
+                "  as a module). Use [bold]python -m cli.tryn <cmd>[/bold], or run\n"
+                "  [bold]pip install -e .[/bold] once to get the short `tryn` command.[/dim]"
+            )
         console.print(
             Panel.fit(
-                "[green bold]Install complete.[/green bold]  Run  [bold]tryn start[/bold]  to configure and launch.\n\n"
-                "  [bold]tryn start[/bold]    bring up the full stack\n"
-                "  [bold]tryn status[/bold]   check that every service is healthy\n\n"
+                f"[green bold]Install complete.[/green bold]  Run  [bold]{tryn} start[/bold]  to configure and launch.\n\n"
+                f"  [bold]{tryn} start[/bold]    bring up the full stack\n"
+                f"  [bold]{tryn} status[/bold]   check that every service is healthy"
+                f"{path_note}\n\n"
                 "  [dim]For a rock-solid run (and why Tryn never restarts Docker itself),\n"
                 "  see docs/docker-reliability.md — one-time host settings recommended.[/dim]",
                 title="tryn install",

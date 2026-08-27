@@ -63,6 +63,13 @@ def register(app: typer.Typer) -> None:
                     f"{r.name} is in use ({r.detail}). Either free it or override the "
                     "matching *_PORT in .env before `tryn start`."
                 )
+            elif r.name == "RAM":
+                warnings.append(
+                    f"RAM is below the recommended 8 GB ({r.detail}). `tryn start` will "
+                    "auto-enable the low-RAM profile (--lite) so the stack fits; for "
+                    "offline/Ollama on this host, use a small model and raise Docker "
+                    "Desktop memory to ≥ 6 GB."
+                )
             else:
                 warnings.append(f"{r.name}: {r.detail}")
 

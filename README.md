@@ -61,6 +61,17 @@ auto-dumps the logs of any container that never became healthy, so you see the
 real error (bad password, port bind, OOM) instead of a bare timeout. Log
 retention is 7 days everywhere by default — see [docs/logging.md](docs/logging.md).
 
+**Low on RAM?** On hosts with under 8 GB, `tryn start` **auto-enables a low-RAM
+profile** (`infra/docker-compose.lite.yml`) that trims memory limits (ES heap
+1 GB → 512 MB, leaner Redpanda, tighter per-service caps) so the full stack
+fits in ~6 GB. Force it with `tryn start --lite`, or disable with
+`--no-lite`. It works with both online and offline (Ollama) LLM modes — for
+offline on a small host, pick a small model (`llama3.2:1b`) and set Docker
+Desktop's memory to ≥ 6 GB.
+
+> On Windows, if `tryn` isn't found, run commands as `python -m cli.tryn <cmd>`
+> (or `pip install -e .` once to put the short `tryn` command on your PATH).
+
 ### Reachable URLs (default prod-posture compose)
 
 | Service    | URL                          | Notes                     |

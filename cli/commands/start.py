@@ -33,6 +33,7 @@ def register(app: typer.Typer) -> None:
     @app.command(name="start", help="Configure (first run) and launch the Tryn stack.")
     def start(
         offline: bool = typer.Option(False, "--offline", help="Force the offline compose override (Ollama)."),
+        lite: bool = typer.Option(None, "--lite/--no-lite", help="Low-RAM profile (trims memory). Auto-enabled on hosts with < 8 GB RAM."),
         reconfigure: bool = typer.Option(False, "--reconfigure", help="Re-run the setup wizard before starting."),
         wait: bool = typer.Option(True, "--wait/--no-wait", help="Wait for services to become healthy."),
         timeout: int = typer.Option(300, help="Seconds to wait for services to be healthy."),
@@ -49,17 +50,47 @@ def register(app: typer.Typer) -> None:
         # Offline mode is on if the flag is set OR the wizard chose it.
         offline = offline or config.get("llm", {}).get("mode") == "offline"
 
+        # Low-RAM profile: honor an explicit --lite/--no-lite, otherwise
+        # auto-enable on hosts with < 8 GB RAM so the stack fits instead of
+        # OOM-killing services. Works with both online and offline modes.
+        lite = _resolve_lite(lite)
+        if lite:
+            console.print("[cyan]Low-RAM profile enabled[/cyan] [dim](trimmed memory limits; --no-lite to disable).[/dim]")
+            if offline:
+                console.print(
+                    "[yellow]Note:[/yellow] [dim]offline + low-RAM is tight — use a small model "
+                    "(e.g. llama3.2:1b) and raise Docker Desktop memory to ≥ 6 GB.[/dim]"
+                )
+
         # 2. Refuse to boot with dev placeholder certs on a networked host.
         _warn_on_dev_certs()
 
         # 3. Bring the stack up.
         console.print(Rule("[bold]Starting services[/bold]"))
+
+        # 3a. Pull first, with retry + live progress. In offline mode this
+        # fetches the large Ollama image; doing it here (instead of implicitly
+        # inside `up`) means a transient download blip is retried and the
+        # operator sees real progress rather than a silent, hung-looking `up`.
+        console.print("[dim]Pulling any missing images (first run / offline mode can take a while)…[/dim]")
+        if not docker_utils.pull_with_retry(offline=offline, lite=lite, console=console):
+            console.print(
+                "[yellow]Some images could not be pulled after retries. Continuing — "
+                "`up` will report precisely which image is missing if it can't start.[/yellow]"
+            )
+
+        # 3b. Bring the stack up, streaming output so any failure (bad image,
+        # port bind, OOM) is visible inline instead of truncated to 1500 chars.
         console.print("[dim]docker compose up -d …[/dim]")
-        result = docker_utils.run_compose("up", "-d", offline=offline, check=False, capture=True)
+        result = docker_utils.run_compose("up", "-d", offline=offline, lite=lite, check=False, capture=False)
         if result.returncode != 0:
-            console.print(f"[red]docker compose up failed (exit {result.returncode})[/red]")
-            if result.stderr:
-                console.print(result.stderr[:1500])
+            console.print(f"\n[red]docker compose up failed (exit {result.returncode}).[/red]")
+            console.print("[dim]The failing step is in the output above.[/dim]")
+            _dump_unhealthy_logs()
+            console.print(
+                "\n[dim]Diagnose with [bold]tryn doctor[/bold]  ·  "
+                "full logs with [bold]tryn logs <service>[/bold][/dim]"
+            )
             raise typer.Exit(code=1)
 
         # 4. Wait for health.
@@ -97,6 +128,27 @@ def _print_status_table() -> None:
         style = "green" if h in ("healthy", "running") else "red"
         table.add_row(svc, container, f"[{style}]{h}[/{style}]")
     console.print(table)
+
+
+def _resolve_lite(flag: bool | None) -> bool:
+    """Decide whether to apply the low-RAM profile.
+
+    An explicit ``--lite`` / ``--no-lite`` always wins. When unspecified
+    (``None``), auto-enable on hosts with less than the recommended 8 GB RAM so
+    the full stack fits instead of OOM-killing services — the "fully automated"
+    default. If RAM can't be probed, default to off (assume a capable host).
+    """
+    if flag is not None:
+        return flag
+    try:
+        from cli.utils import preflight
+
+        ram = preflight._total_ram_gb()
+    except Exception:  # noqa: BLE001
+        ram = None
+    if ram is None:
+        return False
+    return ram + 0.5 < preflight.MIN_RAM_GB
 
 
 def _dump_unhealthy_logs(tail: int = 40) -> None:
@@ -198,9 +250,11 @@ def _print_launch_panel(config: dict) -> None:
         "  2. Read the quickstart → docs/quickstart.md\n"
         "  3. Connect an agent → docs/connect-agent.md\n"
         "  4. Set up your pipeline webhook → docs/pipeline-webhook.md\n\n"
-        "  Logs  [bold]tryn logs[/bold]   Status [bold]tryn status[/bold]   "
-        "Diagnose [bold]tryn doctor[/bold]   Restart [bold]tryn restart[/bold]   "
-        "Stop [bold]tryn stop[/bold]   Config [bold]tryn config[/bold]"
+        f"  Logs  [bold]{docker_utils.cli_invocation()} logs[/bold]   "
+        f"Status [bold]{docker_utils.cli_invocation()} status[/bold]   "
+        f"Diagnose [bold]{docker_utils.cli_invocation()} doctor[/bold]   "
+        f"Restart [bold]{docker_utils.cli_invocation()} restart[/bold]   "
+        f"Stop [bold]{docker_utils.cli_invocation()} stop[/bold]"
     )
 
 
