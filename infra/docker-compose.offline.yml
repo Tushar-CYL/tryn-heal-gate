@@ -24,8 +24,13 @@ services:
       - tryn_ollama_models:/root/.ollama
     networks:
       - tryn-internal
-    ports:
-      - "${OLLAMA_PORT:-11434}:11434"
+    # Internal-only. Only LiteLLM talks to Ollama, over the tryn-internal
+    # network at http://tryn-ollama:11434 — publishing 11434 to the host
+    # serves nothing and collides with a host Ollama or a leftover container
+    # (the "bind: Only one usage of each socket address" error). Reach it for
+    # debugging with `docker compose exec tryn-ollama ollama list`.
+    expose:
+      - "11434"
     healthcheck:
       test: ["CMD-SHELL", "test -f /root/.ollama/.ready || exit 1"]
       interval: 30s

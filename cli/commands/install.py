@@ -194,7 +194,9 @@ def _validate_compose(offline: bool) -> None:
     if result.returncode == 0:
         console.print("  [green]✓[/green] compose file + .env interpolation valid\n")
         return
-    detail = (result.stderr or result.stdout or "invalid").strip()
+    from rich.markup import escape
+
+    detail = escape((result.stderr or result.stdout or "invalid").strip())
     console.print(
         Panel.fit(
             "[red bold]The Docker Compose configuration is invalid.[/red bold]\n\n"

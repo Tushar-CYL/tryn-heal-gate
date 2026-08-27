@@ -113,17 +113,21 @@ def register(app: typer.Typer) -> None:
 # Helpers
 # --------------------------------------------------------------------------- #
 def _row(name: str, ok: bool, detail: str) -> None:
+    from rich.markup import escape
+
     mark = "[green]✓[/green]" if ok else "[red]✗[/red]"
     style = "dim" if ok else "red"
-    console.print(f"  {mark} {name:<18} [{style}]{detail}[/{style}]")
+    console.print(f"  {mark} {name:<18} [{style}]{escape(detail)}[/{style}]")
 
 
 def _print_issues(title: str, items: list[str], color: str) -> None:
+    from rich.markup import escape
+
     table = Table(title=f"[{color}]{title}[/{color}]", show_header=False, show_lines=False, expand=True)
     table.add_column("#", style=color, width=3)
     table.add_column("Fix", style="bold")
     for i, item in enumerate(items, 1):
-        table.add_row(str(i), item)
+        table.add_row(str(i), escape(item))
     console.print(table)
 
 

@@ -171,7 +171,12 @@ def _dump_unhealthy_logs(tail: int = 40) -> None:
         console.print(f"\n[bold]{svc}[/bold] [red]({state})[/red] — last {tail} lines:")
         out = docker_utils.run_compose("logs", "--tail", str(tail), svc, check=False, capture=True)
         text = (out.stdout or out.stderr or "").strip()
-        console.print(text[-4000:] if text else "[dim](no logs)[/dim]")
+        if text:
+            # Raw container logs contain '[...]' sequences (cert paths, arrays)
+            # that Rich would parse as markup and crash on — print verbatim.
+            console.print(text[-4000:], markup=False, highlight=False)
+        else:
+            console.print("[dim](no logs)[/dim]")
 
 
 def _run_health_checks() -> None:
